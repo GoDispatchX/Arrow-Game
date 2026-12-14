@@ -3,21 +3,19 @@ workflows:
     name: Android Release Build
     max_build_duration: 60
     instance_type: mac_mini_m2
-    vars:
-      KEYSTORE_PASS: "ArrowGame2026!"
-      KEY_ALIAS: "shape_arrow_key"
+    environment:
+      android_signing:
+        - keystore_reference
+      vars:
+        PACKAGE_NAME: "com.shapearrowescape.game"
     scripts:
       - name: Set up local.properties
         script: |
           echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/local.properties"
-      - name: Generate release keystore
-        script: |
-          keytool -genkeypair -v -keystore "$CM_BUILD_DIR/release-key.jks" -storepass "$KEYSTORE_PASS" -keypass "$KEY_PASS" -keyalg RSA -keysize 2048 -validity 10000 -alias "$KEY_ALIAS" -dname "CN=GoDispatchX, O=GoDispatchX, C=PK"
       - name: Build signed APK and AAB
         script: |
           chmod +x gradlew
           ./gradlew assembleRelease bundleRelease
     artifacts:
-      - release-key.jks
       - app/build/outputs/**/*.apk
       - app/build/outputs/**/*.aab
