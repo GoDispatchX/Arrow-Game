@@ -2,7 +2,6 @@ package com.shapearrowescape.game.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,27 +52,31 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shapearrowescape.game.engine.DifficultyTier
+import com.shapearrowescape.game.monetization.AdMobBannerView
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShapeArrowEscapeRoot(
     viewModel: GameViewModel,
     onShowRewardHint: () -> Unit,
+    onShowRewardHeart: () -> Unit,
+    onAdvanceLevelWithInterstitial: (nextLevel: Int, clearedCount: Int, isAdFree: Boolean) -> Unit,
     onShowGoogleSignIn: () -> Unit,
-    onEmailAuth: (email: String, password: String, isSignUp: Boolean) -> Unit
+    onEmailAuth: (email: String, password: String, isSignUp: Boolean) -> Unit,
+    onSignOut: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
     var showLeaderboard by remember { mutableStateOf(false) }
     var showAuthSheet by remember { mutableStateOf(false) }
 
-    val isDark = isSystemInDarkTheme()
-    val canvasBg = if (isDark) Color(0xFF161922) else Color(0xFFF8F7F3)
-    val surfaceBg = if (isDark) Color(0xFF1D2230) else Color.White
-    val textPrimary = if (isDark) Color(0xFFE4E7F0) else Color(0xFF1E2438)
-    val textMuted = if (isDark) Color(0xFF939AB0) else Color(0xFF646A7D)
-    val dividerColor = if (isDark) Color(0xFF2A303E) else Color(0xFFE5E2D8)
+    // Pure white (#FFFFFF) theme with crisp high-contrast ink and subtle borders
+    val canvasBg = Color(0xFFFFFFFF)
+    val surfaceBg = Color(0xFFFFFFFF)
+    val textPrimary = Color(0xFF1E2438)
+    val textMuted = Color(0xFF565D72)
+    val dividerColor = Color(0xFFE5E7EB)
     val heartActive = Color(0xFFD1665A)
-    val heartInactive = if (isDark) Color(0xFF3A4154) else Color(0xFFC8C3B4)
+    val heartInactive = Color(0xFFD1D5DB)
 
     Scaffold(
         containerColor = canvasBg,
@@ -110,6 +113,27 @@ fun ShapeArrowEscapeRoot(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            state.statusNotice?.let { notice ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)),
+                    border = BorderStroke(1.dp, dividerColor),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(notice, fontSize = 12.sp, color = textPrimary, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { viewModel.setStatusNotice(null) }) {
+                            Text("OK", fontSize = 12.sp, color = textPrimary)
+                        }
+                    }
+                }
+            }
+
             if (!showLeaderboard) {
                 val play = state.playState
                 val tierBadge = DifficultyTier.formattedBadge(play.level.levelNumber)
@@ -202,7 +226,7 @@ fun ShapeArrowEscapeRoot(
                                     color = textMuted
                                 )
                                 Button(
-                                    onClick = { viewModel.reviveHeart() },
+                                    onClick = onShowRewardHeart,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = textPrimary,
                                         contentColor = canvasBg
@@ -222,7 +246,6 @@ fun ShapeArrowEscapeRoot(
                     }
                 }
 
-                // Clean Circular Floating Bottom Action Buttons
                 if (!play.isCleared) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -242,17 +265,17 @@ fun ShapeArrowEscapeRoot(
                                     Icon(
                                         imageVector = Icons.Rounded.Lightbulb,
                                         contentDescription = "Hint",
-                                        tint = Color(0xFFC79A4B)
+                                        tint = Color(0xFFB8860B)
                                     )
                                 }
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (state.progress.hintCredits <= 0) Color(0xFF5E6AD2) else textPrimary,
+                                    color = if (state.progress.hintCredits <= 0) Color(0xFF4F46E5) else textPrimary,
                                     modifier = Modifier.align(Alignment.TopEnd)
                                 ) {
                                     Text(
                                         text = if (state.progress.hintCredits <= 0) "Ad" else "${state.progress.hintCredits}",
-                                        color = if (state.progress.hintCredits <= 0) Color.White else canvasBg,
+                                        color = Color.White,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
@@ -304,7 +327,13 @@ fun ShapeArrowEscapeRoot(
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             Button(
-                                onClick = { viewModel.loadLevel(play.fastTrackedNextLevel) },
+                                onClick = {
+                                    onAdvanceLevelWithInterstitial(
+                                        play.fastTrackedNextLevel,
+                                        state.progress.interstitialCounter,
+                                        state.progress.adFree
+                                    )
+                                },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = textPrimary,
                                     contentColor = canvasBg
@@ -316,15 +345,19 @@ fun ShapeArrowEscapeRoot(
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.weight(1f))
+                AdMobBannerView(isAdFree = state.progress.adFree)
             } else {
                 state.nextRival?.let { rival ->
                     Card(
                         colors = CardDefaults.cardColors(containerColor = surfaceBg),
+                        border = BorderStroke(1.dp, dividerColor),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text("Next Rival: ${rival.nickname}", fontWeight = FontWeight.Bold, color = textPrimary)
-                            Text("${rival.score - state.progress.totalScore} pts ahead · Level ${rival.highestLevel}", color = textMuted)
+                            Text("${rival.score - state.progress.totalScore + 1} pts ahead · Level ${rival.highestLevel}", color = textMuted)
                         }
                     }
                 }
@@ -332,6 +365,7 @@ fun ShapeArrowEscapeRoot(
                     itemsIndexed(state.leaderboard) { index, item ->
                         Card(
                             colors = CardDefaults.cardColors(containerColor = surfaceBg),
+                            border = BorderStroke(1.dp, dividerColor),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -366,14 +400,22 @@ fun ShapeArrowEscapeRoot(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Save VeloDrift Progress",
+                    text = "VeloDrift Account",
                     fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 22.sp,
                     color = textPrimary
                 )
+                Text(
+                    text = "Progress is stored locally on this device. Sign in optionally with Google or Email & Password.",
+                    fontSize = 12.sp,
+                    color = textMuted
+                )
                 Button(
-                    onClick = onShowGoogleSignIn,
+                    onClick = {
+                        onShowGoogleSignIn()
+                        showAuthSheet = false
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = textPrimary, contentColor = canvasBg),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -393,14 +435,30 @@ fun ShapeArrowEscapeRoot(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Button(
-                    onClick = { onEmailAuth(email, password, isSignUp) },
+                    onClick = {
+                        if (email.isNotBlank() && password.length >= 6) {
+                            onEmailAuth(email, password, isSignUp)
+                            showAuthSheet = false
+                        }
+                    },
                     colors = ButtonDefaults.buttonColors(containerColor = textPrimary, contentColor = canvasBg),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(if (isSignUp) "Create Account" else "Sign In")
                 }
                 TextButton(onClick = { isSignUp = !isSignUp }) {
-                    Text(if (isSignUp) "Already have an account? Sign In" else "Need an account? Sign Up")
+                    Text(if (isSignUp) "Already have an account? Sign In" else "Need an account? Sign Up", color = textPrimary)
+                }
+                if (state.progress.authProvider != "local") {
+                    OutlinedButton(
+                        onClick = {
+                            onSignOut()
+                            showAuthSheet = false
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Sign Out", color = textPrimary)
+                    }
                 }
             }
         }

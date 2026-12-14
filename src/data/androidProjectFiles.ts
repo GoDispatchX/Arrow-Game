@@ -4,6 +4,7 @@ import appBuildGradle from '../../android-app/app/build.gradle.kts?raw';
 import androidManifest from '../../android-app/app/src/main/AndroidManifest.xml?raw';
 import boardShapesKt from '../../android-app/app/src/main/java/com/shapearrowescape/game/model/BoardShapes.kt?raw';
 import levelGeneratorKt from '../../android-app/app/src/main/java/com/shapearrowescape/game/engine/LevelGenerator.kt?raw';
+import localProgressStoreKt from '../../android-app/app/src/main/java/com/shapearrowescape/game/data/LocalProgressStore.kt?raw';
 import authSyncRepoKt from '../../android-app/app/src/main/java/com/shapearrowescape/game/data/AuthAndSyncRepository.kt?raw';
 import adMobBillingKt from '../../android-app/app/src/main/java/com/shapearrowescape/game/monetization/AdMobAndBillingManager.kt?raw';
 import gameViewModelKt from '../../android-app/app/src/main/java/com/shapearrowescape/game/ui/GameViewModel.kt?raw';
@@ -34,49 +35,55 @@ export const ANDROID_PROJECT_FILES: AndroidSourceFile[] = [
   {
     path: 'app/src/main/java/com/shapearrowescape/game/ui/ArrowEscapeBoard.kt',
     title: 'ArrowEscapeBoard.kt',
-    summary: 'Jetpack Compose Canvas + pointerInput board rendering full directional arrows with slide-out and bump animations.',
+    summary: 'Jetpack Compose Canvas on pure #FFFFFF white background rendering directional arrows with slide-out and bump animations.',
     content: arrowEscapeBoardKt,
   },
   {
     path: 'app/src/main/java/com/shapearrowescape/game/ui/GameViewModel.kt',
     title: 'GameViewModel.kt',
-    summary: 'StateFlow gameplay controller tracking 100% accuracy, Flawless fast-track (+2), hints, and Ascension rank.',
+    summary: 'AndroidViewModel managing gameplay state, 100% accuracy Flawless fast-track (+2), hints, and local Jetpack DataStore persistence.',
     content: gameViewModelKt,
+  },
+  {
+    path: 'app/src/main/java/com/shapearrowescape/game/data/LocalProgressStore.kt',
+    title: 'LocalProgressStore.kt',
+    summary: '100% local on-device Jetpack DataStore Preferences persistence for unlocked levels, scores, settings, and records.',
+    content: localProgressStoreKt,
   },
   {
     path: 'app/src/main/java/com/shapearrowescape/game/data/AuthAndSyncRepository.kt',
     title: 'AuthAndSyncRepository.kt',
-    summary: 'Guest-first Firebase Anonymous Auth, Credential Manager Google 1-Tap, Email+Password linking, and offline-first Firestore sync.',
+    summary: 'Firebase Authentication (Google Sign-In via Credential Manager & Email/Password) plus local benchmark rankings.',
     content: authSyncRepoKt,
   },
   {
     path: 'app/src/main/java/com/shapearrowescape/game/monetization/AdMobAndBillingManager.kt',
     title: 'AdMobAndBillingManager.kt',
-    summary: 'Google AdMob Rewarded & Interstitial hooks plus Play Billing Ad-Free entitlement integration.',
+    summary: 'Google AdMob Banner, Interstitial & Rewarded ads using standard Google test Ad Unit IDs with offline/failure-safe fallbacks.',
     content: adMobBillingKt,
   },
   {
     path: 'app/src/main/java/com/shapearrowescape/game/ui/Screens.kt',
     title: 'Screens.kt',
-    summary: 'Material 3 Jetpack Compose screens for gameplay, leaderboard with Beat Next Rival, and optional auth sheet.',
+    summary: 'Material 3 Jetpack Compose screens on pure #FFFFFF background with AdMob Banner, local rankings, and Google/Email auth sheet.',
     content: screensKt,
   },
   {
     path: 'app/src/main/java/com/shapearrowescape/game/MainActivity.kt',
     title: 'MainActivity.kt',
-    summary: 'Android Activity entry point wiring Compose UI, AdMob manager, and Firebase Auth.',
+    summary: 'Android Activity entry point wiring PureWhiteColorScheme, AdMob Banner/Interstitial/Rewarded, and Firebase Auth.',
     content: mainActivityKt,
   },
   {
     path: 'app/build.gradle.kts',
     title: 'app/build.gradle.kts',
-    summary: 'Module Gradle dependencies: Compose BOM, Firebase Auth & Firestore, Credential Manager, Play Services Ads, Billing KTX.',
+    summary: 'Module Gradle dependencies: Compose BOM, Jetpack DataStore, Firebase Auth, Credential Manager, Play Services Ads, Billing KTX.',
     content: appBuildGradle,
   },
   {
     path: 'app/src/main/AndroidManifest.xml',
     title: 'AndroidManifest.xml',
-    summary: 'App manifest declaring INTERNET, ACCESS_NETWORK_STATE, and Google AdMob APPLICATION_ID metadata.',
+    summary: 'App manifest declaring INTERNET, ACCESS_NETWORK_STATE, and Google AdMob test APPLICATION_ID metadata.',
     content: androidManifest,
   },
   {

@@ -1,17 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
-  linkOrAuthEmailPassword,
-  linkOrSignInGoogle,
-  signOutToGuest,
+  authenticateWithEmailPassword,
+  signInWithGoogleAuth,
+  signOutAccount,
   type PlayerProgressState,
 } from '../lib/gameRepository';
 
 interface AuthModalProps {
   open: boolean;
   user: User | null;
-  anonymousDisabled: boolean;
   progress: PlayerProgressState;
   onClose: () => void;
   onNicknameChange: (nickname: string) => void;
@@ -21,7 +20,6 @@ interface AuthModalProps {
 export const AuthModal: React.FC<AuthModalProps> = ({
   open,
   user,
-  anonymousDisabled,
   progress,
   onClose,
   onNicknameChange,
@@ -34,16 +32,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    setNicknameDraft(progress.nickname);
+  }, [progress.nickname]);
+
   if (!open) return null;
 
-  const isLinkedAccount = Boolean(user && !user.isAnonymous);
+  const isSignedIn = Boolean(user && !user.isAnonymous);
 
   const handleGoogle = async () => {
     setBusy(true);
     setErrorMsg(null);
     try {
-      const res = await linkOrSignInGoogle();
-      onAuthComplete(res.note || 'Google account linked. Your guest progress is saved.');
+      const res = await signInWithGoogleAuth();
+      onAuthComplete(res.note || 'Signed in with Google.');
       onClose();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
@@ -62,11 +64,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setBusy(true);
     setErrorMsg(null);
     try {
-      const res = await linkOrAuthEmailPassword(email.trim(), password, mode);
+      const res = await authenticateWithEmailPassword(
+        email.trim(),
+        password,
+        mode,
+        nicknameDraft
+      );
       onAuthComplete(
         res.note ||
           (mode === 'signup'
-            ? 'Account created and guest progress linked.'
+            ? 'Account created and linked to your local progress.'
             : 'Signed in successfully.')
       );
       onClose();
@@ -74,7 +81,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
         setErrorMsg(
-          'Email/Password sign-in is not enabled yet in Firebase Console. Enable it under Authentication -> Sign-in method.'
+          'Email/Password sign-in is not enabled yet in Firebase Console -> Authentication -> Sign-in method.'
         );
       } else {
         setErrorMsg(err instanceof Error ? err.message : 'Authentication failed.');
@@ -91,24 +98,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#111318]/45 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-[#1B1F2A] border border-neutral-200 dark:border-[#2A303E] rounded-2xl max-w-md w-full p-6 space-y-5 shadow-xl">
+    <div className="fixed inset-0 z-50 bg-[#1E2438]/40 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-[#FFFFFF] border border-[#E5E7EB] rounded-2xl max-w-md w-full p-6 space-y-5 shadow-xl">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="font-display text-2xl font-semibold text-[#111318] dark:text-[#F3F4F6]">
-              {isLinkedAccount ? 'VeloDrift Cloud Profile' : 'Save Your Guest Progress'}
+            <h2 className="font-display text-2xl font-semibold text-[#1E2438]">
+              {isSignedIn ? 'VeloDrift Player Account' : 'Player Profile & Sign-In'}
             </h2>
-            <p className="text-sm text-neutral-500 dark:text-[#939AB0] mt-1">
-              {isLinkedAccount
-                ? `Signed in as ${user?.email || progress.nickname}`
-                : 'Playing as guest. Link Google or email anytime to sync across devices.'}
+            <p className="text-sm text-[#565D72] mt-1">
+              {isSignedIn
+                ? `Signed in as ${user?.email || progress.nickname}. Game progress stays saved locally on this device.`
+                : 'Your levels, settings, and progress are saved locally on this device. Sign in optionally with Google or Email & Password.'}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close account modal"
-            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-neutral-500 dark:text-[#939AB0] hover:bg-neutral-100 dark:hover:bg-[#252B3B] cursor-pointer"
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[#565D72] hover:bg-[#F3F4F6] cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -120,36 +127,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             value={nicknameDraft}
             onChange={(e) => setNicknameDraft(e.target.value)}
             maxLength={32}
-            aria-label="Leaderboard nickname"
-            className="flex-1 px-3 py-2 text-sm bg-white dark:bg-[#161922] text-[#111318] dark:text-[#F3F4F6] border border-neutral-200 dark:border-[#2E3545] rounded-lg focus:outline-none focus:border-[#111318] dark:focus:border-[#F3F4F6]"
+            aria-label="Player nickname"
+            className="flex-1 px-3 py-2 text-sm bg-[#FFFFFF] text-[#1E2438] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#1E2438]"
           />
           <button
             type="submit"
-            className="px-3.5 py-2 text-xs font-semibold border border-neutral-200 dark:border-[#2E3545] rounded-lg text-[#111318] dark:text-[#F3F4F6] hover:bg-neutral-50 dark:hover:bg-[#252B3B] cursor-pointer whitespace-nowrap"
+            className="px-3.5 py-2 text-xs font-semibold border border-[#E5E7EB] rounded-lg text-[#1E2438] hover:bg-[#F8FAFC] cursor-pointer whitespace-nowrap"
           >
             Update Name
           </button>
         </form>
 
-        {anonymousDisabled && !isLinkedAccount && (
-          <div className="p-3 rounded-xl bg-neutral-100 dark:bg-[#232836] border border-neutral-200 dark:border-[#303748] text-xs text-neutral-700 dark:text-[#EAE8E1] leading-relaxed">
-            Guest sessions are active locally. Turn on <strong>Anonymous</strong> and <strong>Email/Password</strong> in Firebase Console -&gt; Authentication -&gt; Sign-in method to enable cloud guest sync.
-          </div>
-        )}
-
         {errorMsg && (
-          <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-800 dark:text-red-200">
+          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
             {errorMsg}
           </div>
         )}
 
-        {!isLinkedAccount ? (
+        {!isSignedIn ? (
           <>
             <button
               type="button"
               disabled={busy}
               onClick={handleGoogle}
-              className="w-full py-2.5 px-4 rounded-xl border border-neutral-300 dark:border-[#303748] bg-white dark:bg-[#161922] hover:bg-neutral-50 dark:hover:bg-[#232836] text-sm font-semibold text-[#111318] dark:text-[#F3F4F6] transition-colors cursor-pointer flex items-center justify-center gap-2.5"
+              className="w-full py-2.5 px-4 rounded-xl border border-[#D1D5DB] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-sm font-semibold text-[#1E2438] transition-colors cursor-pointer flex items-center justify-center gap-2.5"
             >
               <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -172,15 +173,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               Continue with Google
             </button>
 
-            <div className="flex items-center gap-3 text-xs text-neutral-400">
-              <div className="h-px bg-neutral-200 dark:bg-[#2A303E] flex-1" />
-              <span>or with email</span>
-              <div className="h-px bg-neutral-200 dark:bg-[#2A303E] flex-1" />
+            <div className="flex items-center gap-3 text-xs text-[#6B7280]">
+              <div className="h-px bg-[#E5E7EB] flex-1" />
+              <span>or with email &amp; password</span>
+              <div className="h-px bg-[#E5E7EB] flex-1" />
             </div>
 
             <form onSubmit={handleEmailSubmit} className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-neutral-600 dark:text-[#939AB0] mb-1">
+                <label className="block text-xs font-medium text-[#565D72] mb-1">
                   Email
                 </label>
                 <input
@@ -189,11 +190,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="player@example.com"
-                  className="w-full px-3 py-2 text-sm bg-white dark:bg-[#161922] text-[#111318] dark:text-[#F3F4F6] border border-neutral-200 dark:border-[#2E3545] rounded-lg focus:outline-none focus:border-[#111318] dark:focus:border-[#F3F4F6]"
+                  className="w-full px-3 py-2 text-sm bg-[#FFFFFF] text-[#1E2438] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#1E2438]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-neutral-600 dark:text-[#939AB0] mb-1">
+                <label className="block text-xs font-medium text-[#565D72] mb-1">
                   Password
                 </label>
                 <input
@@ -203,24 +204,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="At least 6 characters"
-                  className="w-full px-3 py-2 text-sm bg-white dark:bg-[#161922] text-[#111318] dark:text-[#F3F4F6] border border-neutral-200 dark:border-[#2E3545] rounded-lg focus:outline-none focus:border-[#111318] dark:focus:border-[#F3F4F6]"
+                  className="w-full px-3 py-2 text-sm bg-[#FFFFFF] text-[#1E2438] border border-[#E5E7EB] rounded-lg focus:outline-none focus:border-[#1E2438]"
                 />
               </div>
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full py-2.5 px-4 rounded-xl bg-[#111318] dark:bg-[#F3F4F6] hover:opacity-90 text-white dark:text-[#161922] text-sm font-semibold transition-opacity cursor-pointer disabled:opacity-50"
+                className="w-full py-2.5 px-4 rounded-xl bg-[#1E2438] hover:opacity-90 text-[#FFFFFF] text-sm font-semibold transition-opacity cursor-pointer disabled:opacity-50"
               >
                 {busy
                   ? 'Working...'
                   : mode === 'signup'
-                  ? 'Create Account & Link Progress'
-                  : 'Sign In'}
+                  ? 'Create Account'
+                  : 'Sign In with Email'}
               </button>
               <button
                 type="button"
                 onClick={() => setMode((m) => (m === 'signup' ? 'signin' : 'signup'))}
-                className="w-full text-xs font-medium text-neutral-500 dark:text-[#939AB0] hover:text-[#111318] dark:hover:text-[#F3F4F6] py-1 cursor-pointer"
+                className="w-full text-xs font-medium text-[#565D72] hover:text-[#1E2438] py-1 cursor-pointer"
               >
                 {mode === 'signup'
                   ? 'Already have an account? Sign In'
@@ -229,23 +230,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </form>
           </>
         ) : (
-          <div className="space-y-3 pt-2 border-t border-neutral-200 dark:border-[#2A303E]">
-            <div className="text-xs text-neutral-500 dark:text-[#939AB0] flex justify-between">
-              <span>Account Provider</span>
-              <span className="font-semibold capitalize text-[#111318] dark:text-[#F3F4F6]">
-                {progress.authProvider}
+          <div className="space-y-3 pt-2 border-t border-[#E5E7EB]">
+            <div className="text-xs text-[#565D72] flex justify-between">
+              <span>Auth Provider</span>
+              <span className="font-semibold capitalize text-[#1E2438]">
+                {progress.authProvider === 'password' ? 'Email & Password' : progress.authProvider}
               </span>
             </div>
             <button
               type="button"
               onClick={async () => {
-                await signOutToGuest();
-                onAuthComplete('Signed out. Playing with guest session.');
+                await signOutAccount();
+                onAuthComplete('Signed out. Playing locally on this device.');
                 onClose();
               }}
-              className="w-full py-2.5 px-4 rounded-xl border border-neutral-200 dark:border-[#2E3545] text-sm font-semibold text-[#111318] dark:text-[#F3F4F6] hover:bg-neutral-50 dark:hover:bg-[#252B3B] cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-xl border border-[#E5E7EB] text-sm font-semibold text-[#1E2438] hover:bg-[#F8FAFC] cursor-pointer"
             >
-              Sign Out to Guest Session
+              Sign Out (Keep Local Progress)
             </button>
           </div>
         )}

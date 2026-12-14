@@ -55,17 +55,19 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Firebase (Auth + Offline-first Cloud Firestore)
+    // Jetpack DataStore for 100% local on-device progression & settings storage
+    implementation("androidx.datastore:datastore-preferences:1.1.1")
+
+    // Firebase Authentication only (Google Sign-In & Email/Password — no cloud database)
     implementation(platform("com.google.firebase:firebase-bom:33.6.0"))
     implementation("com.google.firebase:firebase-auth-ktx")
-    implementation("com.google.firebase:firebase-firestore-ktx")
 
-    // Google 1-Tap Sign-In (Credential Manager)
+    // Google Sign-In (Credential Manager)
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 
-    // Google AdMob & Play Billing
+    // Google Mobile Ads SDK (AdMob) & Play Billing
     implementation("com.google.android.gms:play-services-ads:23.5.0")
     implementation("com.android.billingclient:billing-ktx:7.1.1")
 

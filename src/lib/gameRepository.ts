@@ -1,26 +1,12 @@
 import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  query,
-  serverTimestamp,
-  setDoc,
-  where,
-} from 'firebase/firestore';
-import {
-  EmailAuthProvider,
   createUserWithEmailAndPassword,
-  linkWithCredential,
-  linkWithPopup,
-  signInAnonymously,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
-import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
+import { auth, googleProvider } from './firebase';
 import { getAscensionRank, getTierForLevel, type DifficultyTier } from '../engine/levelGenerator';
 
 export interface LocalLevelRecord {
@@ -35,7 +21,8 @@ export interface LocalLevelRecord {
 export interface PlayerProgressState {
   userId: string;
   nickname: string;
-  authProvider: 'anonymous' | 'google' | 'password';
+  authProvider: 'local' | 'google' | 'password';
+  email?: string;
   highestLevel: number;
   unlockedTier: DifficultyTier;
   totalScore: number;
@@ -48,8 +35,8 @@ export interface PlayerProgressState {
   adFree: boolean;
   hintCredits: number;
   interstitialCounter: number;
+  soundMuted: boolean;
   levelRecords: Record<number, LocalLevelRecord>;
-  pendingSync: boolean;
 }
 
 export interface LeaderboardRow {
@@ -113,11 +100,11 @@ export function getCurrentWeekKey(): string {
   return `${now.getFullYear()}-W${String(week).padStart(2, '0')}`;
 }
 
-export function createDefaultProgress(uid = 'local-guest', nickname?: string): PlayerProgressState {
+export function createDefaultProgress(uid = 'local-device', nickname?: string): PlayerProgressState {
   return {
     userId: uid,
     nickname: nickname || generateGuestNickname(uid),
-    authProvider: 'anonymous',
+    authProvider: 'local',
     highestLevel: 1,
     unlockedTier: 'easy',
     totalScore: 0,
@@ -130,20 +117,30 @@ export function createDefaultProgress(uid = 'local-guest', nickname?: string): P
     adFree: false,
     hintCredits: 5,
     interstitialCounter: 0,
+    soundMuted: false,
     levelRecords: {},
-    pendingSync: false,
   };
 }
 
 export function loadLocalProgress(): PlayerProgressState {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (!raw) return createDefaultProgress();
-    const parsed = JSON.parse(raw) as Partial<PlayerProgressState>;
-    const base = createDefaultProgress(parsed.userId || 'local-guest', parsed.nickname);
+    if (!raw) {
+      const initial = createDefaultProgress();
+      saveLocalProgress(initial);
+      return initial;
+    }
+    const parsed = JSON.parse(raw) as Partial<PlayerProgressState> & { authProvider?: string };
+    const base = createDefaultProgress(parsed.userId || 'local-device', parsed.nickname);
+    const normalizedProvider: 'local' | 'google' | 'password' =
+      parsed.authProvider === 'google' || parsed.authProvider === 'password'
+        ? parsed.authProvider
+        : 'local';
     const merged: PlayerProgressState = {
       ...base,
       ...parsed,
+      authProvider: normalizedProvider,
+      soundMuted: Boolean(parsed.soundMuted),
       levelRecords: parsed.levelRecords || {},
     };
     const currentWeek = getCurrentWeekKey();
@@ -165,279 +162,133 @@ export function saveLocalProgress(state: PlayerProgressState): void {
   }
 }
 
-function clampNickname(name: string): string {
+export function clampNickname(name: string): string {
   const clean = name.trim().replace(/\s+/g, ' ');
   if (clean.length < 2) return 'GuestArrow';
   return clean.slice(0, 32);
 }
 
-function detectAuthProvider(user: User): 'anonymous' | 'google' | 'password' {
-  if (user.isAnonymous) return 'anonymous';
+export function detectAuthProvider(user: User): 'google' | 'password' {
   const hasGoogle = user.providerData.some((p) => p.providerId === 'google.com');
   return hasGoogle ? 'google' : 'password';
 }
 
-export async function ensureGuestAuth(): Promise<{
-  user: User | null;
-  anonymousDisabled: boolean;
-}> {
-  if (auth.currentUser) {
-    return { user: auth.currentUser, anonymousDisabled: false };
-  }
-  try {
-    const cred = await signInAnonymously(auth);
-    return { user: cred.user, anonymousDisabled: false };
-  } catch (err: unknown) {
-    const code = (err as { code?: string })?.code || '';
-    if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
-      return { user: null, anonymousDisabled: true };
-    }
-    return { user: null, anonymousDisabled: false };
-  }
-}
-
-export async function linkOrSignInGoogle(): Promise<{
-  user: User;
-  note?: string;
-}> {
-  const current = auth.currentUser;
-  if (current && current.isAnonymous) {
-    try {
-      const res = await linkWithPopup(current, googleProvider);
-      return { user: res.user };
-    } catch (err: unknown) {
-      const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/credential-already-in-use' || code === 'auth/email-already-in-use') {
-        const res = await signInWithPopup(auth, googleProvider);
-        return { user: res.user, note: 'Signed into existing Google account and merged local progress.' };
-      }
-      throw err;
-    }
+export async function signInWithGoogleAuth(): Promise<{ user: User; note?: string }> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('Device is offline. Google Sign-In requires an internet connection, while gameplay continues locally.');
   }
   const res = await signInWithPopup(auth, googleProvider);
-  return { user: res.user };
+  return { user: res.user, note: 'Signed in with Google. Local device progress kept intact.' };
 }
 
-export async function linkOrAuthEmailPassword(
+export async function authenticateWithEmailPassword(
   email: string,
   password: string,
-  mode: 'signup' | 'signin'
+  mode: 'signup' | 'signin',
+  nickname?: string
 ): Promise<{ user: User; note?: string }> {
-  const current = auth.currentUser;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('Device is offline. Email authentication requires a network connection, while gameplay continues locally.');
+  }
   if (mode === 'signup') {
-    if (current && current.isAnonymous) {
+    const res = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    if (nickname && nickname.trim().length >= 2) {
       try {
-        const cred = EmailAuthProvider.credential(email, password);
-        const res = await linkWithCredential(current, cred);
-        return { user: res.user };
-      } catch (err: unknown) {
-        const code = (err as { code?: string })?.code || '';
-        if (code === 'auth/credential-already-in-use' || code === 'auth/email-already-in-use') {
-          throw new Error('This email already has an account. Switch to Sign In to access it.');
-        }
-        throw err;
+        await updateProfile(res.user, { displayName: clampNickname(nickname) });
+      } catch {
+        // Non-critical profile displayName update
       }
     }
-    const res = await createUserWithEmailAndPassword(auth, email, password);
-    return { user: res.user };
-  } else {
-    const res = await signInWithEmailAndPassword(auth, email, password);
-    return { user: res.user };
+    return { user: res.user, note: 'Account created and linked to your local device progress.' };
   }
+  const res = await signInWithEmailAndPassword(auth, email.trim(), password);
+  return { user: res.user, note: 'Signed in with Email & Password.' };
 }
 
-export async function signOutToGuest(): Promise<void> {
-  await signOut(auth);
+export async function signOutAccount(): Promise<void> {
+  try {
+    await signOut(auth);
+  } catch {
+    // Allow local sign-out state even if offline
+  }
 }
 
 /**
- * Syncs local PlayerProgressState with Firestore /users/{uid} and /leaderboards/{uid}.
- * Works offline via Firestore's persistentLocalCache.
+ * Deterministic local benchmark rankings paired with the player's local on-device stats.
+ * Runs 100% locally with zero cloud database or network calls.
  */
-export async function syncProgressToCloud(
-  state: PlayerProgressState,
-  user: User | null,
-  latestRecord?: LocalLevelRecord
-): Promise<PlayerProgressState> {
-  if (!user) {
-    const next = { ...state, pendingSync: true };
-    saveLocalProgress(next);
-    return next;
-  }
-
-  const uid = user.uid;
+export function buildLocalLeaderboardRows(progress: PlayerProgressState): LeaderboardRow[] {
   const currentWeek = getCurrentWeekKey();
-  const weeklyScore = state.weekKey === currentWeek ? state.weeklyScore : 0;
-  const highestLevel = Math.max(1, Math.min(5000, Math.floor(state.highestLevel)));
-  const unlockedTier = getTierForLevel(highestLevel);
-  const ascensionRank = getAscensionRank(highestLevel);
-  const nickname = clampNickname(
-    user.displayName && !user.isAnonymous && state.nickname.startsWith('Guest')
-      ? user.displayName
-      : state.nickname
-  );
-  const provider = detectAuthProvider(user);
-  const accuracyAvg =
-    state.totalMoves > 0
-      ? Math.round((state.correctMoves / state.totalMoves) * 1000) / 10
+  const myAccuracy =
+    progress.totalMoves > 0
+      ? Math.round((progress.correctMoves / progress.totalMoves) * 1000) / 10
       : 100;
 
-  const userRef = doc(db, 'users', uid);
-  const lbRef = doc(db, 'leaderboards', uid);
+  const localBenchmarks: Array<Omit<LeaderboardRow, 'weekKey'>> = [
+    {
+      userId: 'benchmark-1',
+      nickname: 'PrismVertex',
+      score: 18400,
+      weeklyScore: 4200,
+      highestLevel: 145,
+      flawlessCount: 92,
+      accuracyAvg: 98.4,
+      ascensionRank: 0,
+      tier: 'easy',
+    },
+    {
+      userId: 'benchmark-2',
+      nickname: 'CobaltCompass',
+      score: 42500,
+      weeklyScore: 7650,
+      highestLevel: 310,
+      flawlessCount: 214,
+      accuracyAvg: 97.1,
+      ascensionRank: 0,
+      tier: 'hard',
+    },
+    {
+      userId: 'benchmark-3',
+      nickname: 'ApexBeacon',
+      score: 96000,
+      weeklyScore: 12400,
+      highestLevel: 640,
+      flawlessCount: 478,
+      accuracyAvg: 99.1,
+      ascensionRank: 0,
+      tier: 'master',
+    },
+    {
+      userId: 'benchmark-4',
+      nickname: 'KineticGlyph',
+      score: 162000,
+      weeklyScore: 18900,
+      highestLevel: 1042,
+      flawlessCount: 810,
+      accuracyAvg: 99.6,
+      ascensionRank: getAscensionRank(1042),
+      tier: 'ascension',
+    },
+  ];
 
-  try {
-    const existingUserSnap = await getDoc(userRef);
-    const existingLbSnap = await getDoc(lbRef);
+  const myRow: LeaderboardRow = {
+    userId: progress.userId,
+    nickname: progress.nickname,
+    score: progress.totalScore,
+    weeklyScore: progress.weekKey === currentWeek ? progress.weeklyScore : 0,
+    weekKey: currentWeek,
+    highestLevel: progress.highestLevel,
+    flawlessCount: progress.flawlessCount,
+    accuracyAvg: myAccuracy,
+    ascensionRank: getAscensionRank(progress.highestLevel),
+    tier: getTierForLevel(progress.highestLevel),
+  };
 
-    // Merge higher cloud values if user logged in on another device
-    let mergedHighest = highestLevel;
-    let mergedTotalScore = Math.max(0, Math.floor(state.totalScore));
-    let mergedWeeklyScore = Math.max(0, Math.floor(weeklyScore));
-    let mergedFlawless = Math.max(0, Math.floor(state.flawlessCount));
-    let mergedTotalMoves = Math.max(0, Math.floor(state.totalMoves));
-    let mergedCorrectMoves = Math.max(0, Math.floor(state.correctMoves));
-    let mergedAdFree = state.adFree;
-    let mergedHints = Math.max(0, Math.min(9999, Math.floor(state.hintCredits)));
-
-    if (existingUserSnap.exists()) {
-      const cloud = existingUserSnap.data();
-      mergedHighest = Math.max(mergedHighest, Number(cloud.highestLevel || 1));
-      mergedTotalScore = Math.max(mergedTotalScore, Number(cloud.totalScore || 0));
-      if (cloud.weekKey === currentWeek) {
-        mergedWeeklyScore = Math.max(mergedWeeklyScore, Number(cloud.weeklyScore || 0));
-      }
-      mergedFlawless = Math.max(mergedFlawless, Number(cloud.flawlessCount || 0));
-      mergedTotalMoves = Math.max(mergedTotalMoves, Number(cloud.totalMoves || 0));
-      mergedCorrectMoves = Math.max(mergedCorrectMoves, Number(cloud.correctMoves || 0));
-      mergedAdFree = Boolean(mergedAdFree || cloud.adFree);
-      mergedHints = Math.max(mergedHints, Number(cloud.hintCredits ?? 5));
-    }
-
-    const finalTier = getTierForLevel(mergedHighest);
-    const finalAscension = getAscensionRank(mergedHighest);
-    const clampedCorrect = Math.min(mergedCorrectMoves, mergedTotalMoves);
-    const finalAccuracyAvg =
-      mergedTotalMoves > 0
-        ? Math.round((clampedCorrect / mergedTotalMoves) * 1000) / 10
-        : accuracyAvg;
-
-    const userPayload: Record<string, unknown> = {
-      userId: uid,
-      nickname,
-      authProvider: provider,
-      highestLevel: mergedHighest,
-      unlockedTier: finalTier,
-      totalScore: mergedTotalScore,
-      weeklyScore: mergedWeeklyScore,
+  return [
+    myRow,
+    ...localBenchmarks.map((b) => ({
+      ...b,
       weekKey: currentWeek,
-      flawlessCount: mergedFlawless,
-      totalMoves: mergedTotalMoves,
-      correctMoves: clampedCorrect,
-      ascensionRank: finalAscension,
-      adFree: mergedAdFree,
-      hintCredits: mergedHints,
-      interstitialCounter: Math.max(0, Math.min(100, Math.floor(state.interstitialCounter))),
-      updatedAt: serverTimestamp(),
-    };
-    if (!existingUserSnap.exists()) {
-      userPayload.createdAt = serverTimestamp();
-    }
-
-    await setDoc(userRef, userPayload, { merge: true });
-
-    if (latestRecord) {
-      const recRef = doc(db, 'users', uid, 'levelRecords', `level_${latestRecord.levelNumber}`);
-      await setDoc(
-        recRef,
-        {
-          userId: uid,
-          levelNumber: Math.max(1, Math.min(5000, latestRecord.levelNumber)),
-          tier: latestRecord.tier,
-          flawless: Boolean(latestRecord.flawless),
-          bestAccuracy: Math.max(0, Math.min(100, Math.round(latestRecord.bestAccuracy))),
-          bestMoves: Math.max(1, Math.min(1000, Math.round(latestRecord.bestMoves))),
-          completedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    }
-
-    const lbPayload: Record<string, unknown> = {
-      userId: uid,
-      nickname,
-      isPublic: true,
-      score: mergedTotalScore,
-      weeklyScore: mergedWeeklyScore,
-      weekKey: currentWeek,
-      highestLevel: mergedHighest,
-      flawlessCount: mergedFlawless,
-      accuracyAvg: finalAccuracyAvg,
-      ascensionRank: finalAscension,
-      tier: finalTier,
-      updatedAt: serverTimestamp(),
-    };
-    if (!existingLbSnap.exists()) {
-      lbPayload.createdAt = serverTimestamp();
-    }
-
-    await setDoc(lbRef, lbPayload, { merge: true });
-
-    const updatedState: PlayerProgressState = {
-      ...state,
-      userId: uid,
-      nickname,
-      authProvider: provider,
-      highestLevel: mergedHighest,
-      unlockedTier: finalTier,
-      totalScore: mergedTotalScore,
-      weeklyScore: mergedWeeklyScore,
-      weekKey: currentWeek,
-      flawlessCount: mergedFlawless,
-      totalMoves: mergedTotalMoves,
-      correctMoves: clampedCorrect,
-      ascensionRank: finalAscension,
-      adFree: mergedAdFree,
-      hintCredits: mergedHints,
-      pendingSync: false,
-    };
-    saveLocalProgress(updatedState);
-    return updatedState;
-  } catch (err) {
-    // If offline or permission error, inspect and report permission issues cleanly
-    if (err instanceof Error && err.message.toLowerCase().includes('permission')) {
-      handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
-    }
-    const offlineState = { ...state, userId: uid, pendingSync: true };
-    saveLocalProgress(offlineState);
-    return offlineState;
-  }
-}
-
-export async function fetchLeaderboardRows(): Promise<LeaderboardRow[]> {
-  if (!auth.currentUser) return [];
-  const path = 'leaderboards';
-  try {
-    const q = query(collection(db, path), where('isPublic', '==', true), limit(100));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        userId: String(data.userId || d.id),
-        nickname: String(data.nickname || 'Player'),
-        score: Number(data.score || 0),
-        weeklyScore: Number(data.weeklyScore || 0),
-        weekKey: String(data.weekKey || getCurrentWeekKey()),
-        highestLevel: Number(data.highestLevel || 1),
-        flawlessCount: Number(data.flawlessCount || 0),
-        accuracyAvg: Number(data.accuracyAvg || 100),
-        ascensionRank: Number(data.ascensionRank || 0),
-        tier: (data.tier as DifficultyTier) || 'easy',
-      };
-    });
-  } catch (err) {
-    if (err instanceof Error && err.message.toLowerCase().includes('permission')) {
-      handleFirestoreError(err, OperationType.LIST, path);
-    }
-    return [];
-  }
+    })),
+  ];
 }

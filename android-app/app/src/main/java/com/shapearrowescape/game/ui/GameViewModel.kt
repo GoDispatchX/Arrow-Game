@@ -1,9 +1,13 @@
 package com.shapearrowescape.game.ui
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.auth.FirebaseUser
 import com.shapearrowescape.game.data.AuthAndSyncRepository
 import com.shapearrowescape.game.data.LeaderboardEntry
+import com.shapearrowescape.game.data.LocalLevelRecord
+import com.shapearrowescape.game.data.LocalProgressStore
 import com.shapearrowescape.game.data.PlayerProgress
 import com.shapearrowescape.game.engine.ArrowTile
 import com.shapearrowescape.game.engine.DifficultyTier
@@ -44,33 +48,45 @@ data class AppUiState(
     val leaderboard: List<LeaderboardEntry> = emptyList(),
     val weeklyMode: Boolean = false,
     val nextRival: LeaderboardEntry? = null,
-    val showAuthSheet: Boolean = false,
-    val authError: String? = null
+    val statusNotice: String? = null
 )
 
-class GameViewModel(
-    private val repo: AuthAndSyncRepository = AuthAndSyncRepository()
-) : ViewModel() {
+class GameViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val localStore = LocalProgressStore(application.applicationContext)
+    private val authRepo = AuthAndSyncRepository()
 
     private val _uiState = MutableStateFlow(AppUiState())
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
     init {
         viewModelScope.launch {
-            runCatching {
-                val user = repo.ensureGuestSession()
-                val nickname = repo.generateGuestNickname(user.uid)
-                _uiState.update {
-                    it.copy(
-                        progress = it.progress.copy(
-                            userId = user.uid,
-                            nickname = nickname,
-                            authProvider = if (user.isAnonymous) "anonymous" else "google"
-                        )
-                    )
+            val saved = localStore.loadProgress()
+            val firebaseUser = authRepo.currentUser()
+            val hydrated = if (firebaseUser != null) {
+                val provider = if (firebaseUser.providerData.any { it.providerId == "google.com" }) {
+                    "google"
+                } else {
+                    "password"
                 }
-                refreshLeaderboard()
+                saved.copy(
+                    userId = firebaseUser.uid,
+                    authProvider = provider,
+                    nickname = firebaseUser.displayName?.takeIf { it.length >= 2 } ?: saved.nickname
+                )
+            } else {
+                saved
             }
+
+            val startLevel = LevelGenerator.generateLevel(hydrated.highestLevel)
+            val rankings = authRepo.buildLocalRankings(hydrated, weeklyOnly = false)
+            val rival = authRepo.findNextRival(rankings, hydrated.userId)
+            _uiState.value = AppUiState(
+                progress = hydrated,
+                playState = LevelPlayUiState(level = startLevel, remainingArrows = startLevel.arrows),
+                leaderboard = rankings,
+                nextRival = rival
+            )
         }
     }
 
@@ -167,9 +183,14 @@ class GameViewModel(
             interstitialCounter = prev.interstitialCounter + 1
         )
 
+        val rankings = authRepo.buildLocalRankings(updatedProgress, _uiState.value.weeklyMode)
+        val rival = authRepo.findNextRival(rankings, updatedProgress.userId)
+
         _uiState.update {
             it.copy(
                 progress = updatedProgress,
+                leaderboard = rankings,
+                nextRival = rival,
                 playState = play.copy(
                     isCleared = true,
                     earnedFlawless = flawless,
@@ -180,16 +201,15 @@ class GameViewModel(
         }
 
         viewModelScope.launch {
-            runCatching {
-                repo.syncProgressOfflineFirst(
-                    progress = updatedProgress,
-                    completedLevel = play.level.levelNumber,
+            localStore.saveProgress(
+                progress = updatedProgress,
+                completedRecord = LocalLevelRecord(
+                    levelNumber = play.level.levelNumber,
                     flawless = flawless,
-                    accuracyPct = play.accuracyPct,
-                    movesTaken = play.totalTaps
+                    bestAccuracy = play.accuracyPct,
+                    bestMoves = play.totalTaps
                 )
-                refreshLeaderboard()
-            }
+            )
         }
     }
 
@@ -202,46 +222,63 @@ class GameViewModel(
             state.playState.level.shape.rows
         ) ?: return false
 
+        val nextProgress = state.progress.copy(hintCredits = state.progress.hintCredits - 1)
         _uiState.update {
             it.copy(
-                progress = it.progress.copy(hintCredits = it.progress.hintCredits - 1),
+                progress = nextProgress,
                 playState = it.playState.copy(hintedArrowId = best.id)
             )
         }
+        viewModelScope.launch { localStore.saveProgress(nextProgress) }
         return true
     }
 
     fun grantRewardHints(amount: Int = 3) {
-        _uiState.update {
-            it.copy(progress = it.progress.copy(hintCredits = it.progress.hintCredits + amount))
-        }
-    }
-
-    fun grantAccuracyRevive() {
-        _uiState.update {
-            it.copy(playState = it.playState.copy(wrongTaps = 0))
-        }
+        val nextProgress = _uiState.value.progress.copy(
+            hintCredits = _uiState.value.progress.hintCredits + amount
+        )
+        _uiState.update { it.copy(progress = nextProgress, statusNotice = "+$amount Hint Credits earned.") }
+        viewModelScope.launch { localStore.saveProgress(nextProgress) }
     }
 
     fun reviveHeart() {
         _uiState.update {
-            it.copy(playState = it.playState.copy(wrongTaps = 2))
+            it.copy(playState = it.playState.copy(wrongTaps = 2), statusNotice = "+1 Heart restored.")
         }
     }
 
-    fun unlockAdFree() {
-        val next = _uiState.value.progress.copy(adFree = true, hintCredits = _uiState.value.progress.hintCredits + 25)
-        _uiState.update { it.copy(progress = next) }
-        viewModelScope.launch { runCatching { repo.syncProgressOfflineFirst(next) } }
+    fun onAuthUpdated(user: FirebaseUser?, provider: String) {
+        val prev = _uiState.value.progress
+        val next = if (user != null) {
+            prev.copy(
+                userId = user.uid,
+                authProvider = provider,
+                nickname = user.displayName?.takeIf { it.length >= 2 } ?: prev.nickname
+            )
+        } else {
+            prev.copy(userId = "local-device", authProvider = "local")
+        }
+        val rankings = authRepo.buildLocalRankings(next, _uiState.value.weeklyMode)
+        val rival = authRepo.findNextRival(rankings, next.userId)
+        _uiState.update {
+            it.copy(
+                progress = next,
+                leaderboard = rankings,
+                nextRival = rival,
+                statusNotice = if (user != null) "Signed in via $provider." else "Signed out (local progress preserved)."
+            )
+        }
+        viewModelScope.launch { localStore.saveProgress(next) }
+    }
+
+    fun setStatusNotice(message: String?) {
+        _uiState.update { it.copy(statusNotice = message) }
     }
 
     fun refreshLeaderboard() {
-        viewModelScope.launch {
-            runCatching {
-                val entries = repo.fetchLeaderboard(_uiState.value.weeklyMode)
-                val rival = repo.findNextRival(entries, _uiState.value.progress.userId, _uiState.value.weeklyMode)
-                _uiState.update { it.copy(leaderboard = entries, nextRival = rival) }
-            }
-        }
+        val curr = _uiState.value
+        val entries = authRepo.buildLocalRankings(curr.progress, curr.weeklyMode)
+        val rival = authRepo.findNextRival(entries, curr.progress.userId)
+        _uiState.update { it.copy(leaderboard = entries, nextRival = rival) }
     }
 }

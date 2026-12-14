@@ -70,13 +70,13 @@ export const LevelBrowser: React.FC<LevelBrowserProps> = ({
   const isAscensionUnlocked = highestLevel >= 1001 || previewAllUnlocked;
 
   return (
-    <div className="bg-white dark:bg-[#1B1F2A] border border-neutral-200 dark:border-[#2A303E] rounded-2xl p-6 sm:p-8 space-y-6">
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-neutral-200 dark:border-[#2A303E] pb-5">
+    <div className="bg-[#FFFFFF] border border-[#E5E7EB] rounded-2xl p-6 sm:p-8 space-y-6">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[#E5E7EB] pb-5">
         <div>
-          <h2 className="font-display text-3xl font-semibold text-[#111318] dark:text-[#F3F4F6]">
+          <h2 className="font-display text-3xl font-semibold text-[#1E2438]">
             1,000 Levels &amp; Ascension
           </h2>
-          <p className="text-sm text-neutral-500 dark:text-[#939AB0] mt-1">
+          <p className="text-sm text-[#565D72] mt-1">
             Deterministic puzzles across seven geometric silhouettes. Clear Master Class (1,000) to enter Ascension I, II, III.
           </p>
         </div>
@@ -87,8 +87,8 @@ export const LevelBrowser: React.FC<LevelBrowserProps> = ({
             onClick={() => onTogglePreviewAll(!previewAllUnlocked)}
             className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               previewAllUnlocked
-                ? 'bg-[#111318] dark:bg-[#F3F4F6] text-white dark:text-[#161922] border-[#111318] dark:border-[#F3F4F6]'
-                : 'bg-neutral-50 dark:bg-[#232836] text-[#111318] dark:text-[#F3F4F6] border-neutral-200 dark:border-[#303748] hover:bg-neutral-100 dark:hover:bg-[#2A3040]'
+                ? 'bg-[#1E2438] text-[#FFFFFF] border-[#1E2438]'
+                : 'bg-[#FFFFFF] text-[#1E2438] border-[#E5E7EB] hover:bg-[#F8FAFC]'
             }`}
           >
             {previewAllUnlocked ? 'Preview Mode: All Tiers Open' : 'Unlock All Tiers for Preview'}
@@ -102,11 +102,11 @@ export const LevelBrowser: React.FC<LevelBrowserProps> = ({
               value={jumpInput}
               onChange={(e) => setJumpInput(e.target.value)}
               placeholder="Level #"
-              className="w-24 px-3 py-2 text-sm bg-white dark:bg-[#161922] text-[#111318] dark:text-[#F3F4F6] border border-neutral-200 dark:border-[#2E3545] rounded-lg font-mono tabular-nums focus:outline-none focus:border-[#111318] dark:focus:border-[#F3F4F6]"
+              className="w-24 px-3 py-2 text-sm bg-[#FFFFFF] text-[#1E2438] border border-[#E5E7EB] rounded-lg font-mono tabular-nums focus:outline-none focus:border-[#1E2438]"
             />
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-medium bg-[#111318] dark:bg-[#F3F4F6] text-white dark:text-[#161922] rounded-lg hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
+              className="px-4 py-2 text-sm font-medium bg-[#1E2438] text-[#FFFFFF] rounded-lg hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
             >
               Jump
             </button>
@@ -114,7 +114,7 @@ export const LevelBrowser: React.FC<LevelBrowserProps> = ({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5 p-1 bg-neutral-100 dark:bg-[#161922] rounded-xl w-fit border border-neutral-200 dark:border-[#272D3B]">
+      <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[#F8FAFC] rounded-xl w-fit border border-[#E5E7EB]">
         {(['easy', 'hard', 'master', 'ascension'] as DifficultyTier[]).map((tier) => {
           const cfg = TIER_CONFIG[tier];
           const rangeText = tier === 'ascension' ? '1001+' : `${cfg.minLevel}–${cfg.maxLevel}`;
@@ -126,8 +126,8 @@ export const LevelBrowser: React.FC<LevelBrowserProps> = ({
               onClick={() => handleTierSwitch(tier)}
               className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 active
-                  ? 'bg-white dark:bg-[#252B3B] text-[#111318] dark:text-[#F3F4F6] shadow-xs'
-                  : 'text-neutral-500 dark:text-[#939AB0] hover:text-[#111318] dark:hover:text-[#F3F4F6]'
+                  ? 'bg-[#FFFFFF] text-[#1E2438] shadow-xs border border-[#E5E7EB]'
+                  : 'text-[#565D72] hover:text-[#1E2438]'
               }`}
             >
               {cfg.label} ({rangeText})
@@ -137,12 +137,12 @@ export const LevelBrowser: React.FC<LevelBrowserProps> = ({
       </div>
 
       {activeTier === 'ascension' && !isAscensionUnlocked ? (
-        <div className="py-12 text-center border border-dashed border-neutral-300 dark:border-[#2E3545] rounded-xl bg-neutral-50 dark:bg-[#161922]/50 px-4">
-          <Lock className="w-7 h-7 text-neutral-400 mx-auto mb-3" />
-          <h3 className="font-display text-xl font-semibold text-[#111318] dark:text-[#F3F4F6]">
+        <div className="py-12 text-center border border-dashed border-[#D1D5DB] rounded-xl bg-[#FFFFFF] px-4">
+          <Lock className="w-7 h-7 text-[#9CA3AF] mx-auto mb-3" />
+          <h3 className="font-display text-xl font-semibold text-[#1E2438]">
             Ascension Path Locked
           </h3>
-          <p className="text-sm text-neutral-500 dark:text-[#939AB0] max-w-md mx-auto mt-1">
+          <p className="text-sm text-[#565D72] max-w-md mx-auto mt-1">
             Complete Level 1,000 in Master Class to unlock Ascension I, II, III progression, or toggle Preview Mode above.
           </p>
         </div>
@@ -167,27 +167,27 @@ export const LevelBrowser: React.FC<LevelBrowserProps> = ({
                     'min-h-[68px] p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between',
                     unlocked
                       ? 'cursor-pointer'
-                      : 'cursor-not-allowed opacity-45 bg-neutral-50 dark:bg-[#161922] border-neutral-200 dark:border-[#262C3A]',
+                      : 'cursor-not-allowed opacity-45 bg-[#F8FAFC] border-[#E5E7EB]',
                     isCurrent
-                      ? 'border-[#111318] dark:border-[#F3F4F6] bg-neutral-100 dark:bg-[#252B3B]'
+                      ? 'border-[#1E2438] bg-[#F3F4F6]'
                       : unlocked
-                      ? 'border-neutral-200 dark:border-[#2A303E] bg-white dark:bg-[#161922]/80 hover:border-neutral-400 dark:hover:border-[#4F586E]'
+                      ? 'border-[#E5E7EB] bg-[#FFFFFF] hover:border-[#9CA3AF]'
                       : '',
                   ].join(' ')}
                 >
                   <div className="flex items-center justify-between w-full">
-                    <span className="font-mono font-bold text-sm tabular-nums text-[#111318] dark:text-[#F3F4F6]">
+                    <span className="font-mono font-bold text-sm tabular-nums text-[#1E2438]">
                       {lvl}
                     </span>
                     {record?.flawless ? (
-                      <Sparkles className="w-3.5 h-3.5 text-[#111318] dark:text-[#F3F4F6]" aria-label="Flawless clear" />
+                      <Sparkles className="w-3.5 h-3.5 text-[#1E2438]" aria-label="Flawless clear" />
                     ) : record ? (
-                      <Check className="w-3.5 h-3.5 text-neutral-500" aria-label="Cleared" />
+                      <Check className="w-3.5 h-3.5 text-[#565D72]" aria-label="Cleared" />
                     ) : !unlocked ? (
-                      <Lock className="w-3 h-3 text-neutral-400" aria-label="Locked" />
+                      <Lock className="w-3 h-3 text-[#9CA3AF]" aria-label="Locked" />
                     ) : null}
                   </div>
-                  <span className="text-[11px] text-neutral-500 dark:text-[#939AB0] truncate w-full">
+                  <span className="text-[11px] text-[#565D72] truncate w-full">
                     {lvl > 1000 ? formatTierBadge(lvl) : shapeLabel}
                   </span>
                 </button>
@@ -195,8 +195,8 @@ export const LevelBrowser: React.FC<LevelBrowserProps> = ({
             })}
           </div>
 
-          <div className="flex items-center justify-between pt-3 border-t border-neutral-200 dark:border-[#2A303E]">
-            <span className="text-xs text-neutral-500 dark:text-[#939AB0] font-mono tabular-nums">
+          <div className="flex items-center justify-between pt-3 border-t border-[#E5E7EB]">
+            <span className="text-xs text-[#565D72] font-mono tabular-nums">
               Levels {levelsOnPage[0]}–{levelsOnPage[levelsOnPage.length - 1]}
             </span>
             <div className="flex items-center gap-2">
@@ -204,19 +204,19 @@ export const LevelBrowser: React.FC<LevelBrowserProps> = ({
                 type="button"
                 disabled={pageIndex === 0}
                 onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
-                className="px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-[#2E3545] text-xs font-medium text-[#111318] dark:text-[#F3F4F6] hover:bg-neutral-50 dark:hover:bg-[#242937] disabled:opacity-40 cursor-pointer flex items-center gap-1"
+                className="px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-xs font-medium text-[#1E2438] hover:bg-[#F8FAFC] disabled:opacity-40 cursor-pointer flex items-center gap-1"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
                 Prev
               </button>
-              <span className="text-xs font-mono tabular-nums text-neutral-500 dark:text-[#939AB0] px-2">
+              <span className="text-xs font-mono tabular-nums text-[#565D72] px-2">
                 {pageIndex + 1} / {totalPages}
               </span>
               <button
                 type="button"
                 disabled={pageIndex >= totalPages - 1}
                 onClick={() => setPageIndex((p) => Math.min(totalPages - 1, p + 1))}
-                className="px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-[#2E3545] text-xs font-medium text-[#111318] dark:text-[#F3F4F6] hover:bg-neutral-50 dark:hover:bg-[#242937] disabled:opacity-40 cursor-pointer flex items-center gap-1"
+                className="px-3 py-1.5 rounded-lg border border-[#E5E7EB] text-xs font-medium text-[#1E2438] hover:bg-[#F8FAFC] disabled:opacity-40 cursor-pointer flex items-center gap-1"
               >
                 Next
                 <ChevronRight className="w-3.5 h-3.5" />

@@ -5,8 +5,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
@@ -38,11 +38,11 @@ fun ArrowEscapeBoard(
     onTapArrow: (ArrowTile) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
-    val defaultInk = if (isDark) Color(0xFFE4E7F0) else Color(0xFF1E2438)
-    val hintColor = if (isDark) Color(0xFF6EB5AB) else Color(0xFF4A8B82)
-    val bumpColor = if (isDark) Color(0xFFDF8D75) else Color(0xFFC97A63)
-    val blockerColor = if (isDark) Color(0xFFDFB362) else Color(0xFFC79A4B)
+    // Pure white (#FFFFFF) canvas with high-contrast directional arrow colors
+    val defaultInk = Color(0xFF1E2438)
+    val hintColor = Color(0xFF2B7A78)
+    val bumpColor = Color(0xFFC95B48)
+    val blockerColor = Color(0xFFB8860B)
 
     val slideProgressMap = arrows.associate { arrow ->
         val target = if (arrow.id in slidingOutIds) 1f else 0f
@@ -71,6 +71,7 @@ fun ArrowEscapeBoard(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
+            .background(Color.White)
             .pointerInput(arrows, shape, disabled) {
                 detectTapGestures(
                     onTap = { offset ->
@@ -120,7 +121,6 @@ fun ArrowEscapeBoard(
         val neckBack = headTipLen * 0.45f
         val slideDist = boardSize * 0.82f
 
-        // Open canvas: zero background silhouette panels, zero cell boxes, zero sightlines.
         for (arrow in arrows) {
             val slide = slideProgressMap[arrow.id] ?: 0f
             val bounce = bounceMap[arrow.id] ?: 0f

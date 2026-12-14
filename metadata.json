@@ -1,8 +1,6 @@
 {
   "name": "Shape Arrow Escape",
-  "description": "A 1,000-level geometric directional arrow puzzle game with custom non-square silhouettes, 100% accuracy Flawless progression, offline-first Firebase leaderboard sync, AdMob hooks, and full native Android Kotlin + Jetpack Compose source.",
+  "description": "A 1,000-level geometric directional arrow puzzle game with custom non-square silhouettes, 100% accuracy Flawless progression, local on-device storage, Firebase Authentication (Google & Email/Password), Google AdMob test placements, and full native Android Kotlin + Jetpack Compose source.",
   "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
+  "majorCapabilities": []
 }

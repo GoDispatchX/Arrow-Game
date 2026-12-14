@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Cormorant Garamond", Georgia, serif;
@@ -8,18 +7,13 @@
 }
 
 @layer base {
+  html,
   body {
     font-family: var(--font-sans);
-    background-color: #f8f7f3;
+    background-color: #ffffff;
     color: #1e2438;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    transition: background-color 220ms ease, color 220ms ease;
-  }
-
-  html.dark body {
-    background-color: #161922;
-    color: #e4e7f0;
   }
 
   h1, h2, h3, .font-display {

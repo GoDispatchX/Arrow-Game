@@ -39,7 +39,6 @@ function buildArrowHeadPolygon(
   tipLength: number
 ): string {
   const d = dirDelta(dir);
-  // Perpendicular vector
   const px = -d.y;
   const py = d.x;
 
@@ -102,7 +101,6 @@ export const ShapeArrowBoard: React.FC<ShapeArrowBoardProps> = ({
 
       const stemPts: Array<{ x: number; y: number }> = [];
       if (pts.length === 1) {
-        // Short tail behind a single-cell arrow so direction reads cleanly
         const tailStart = {
           x: headPt.x - d.x * (cellSpan * 0.34),
           y: headPt.y - d.y * (cellSpan * 0.34),
@@ -156,10 +154,10 @@ export const ShapeArrowBoard: React.FC<ShapeArrowBoardProps> = ({
   }, [remainingArrows, cols, rows]);
 
   return (
-    <div className="relative flex items-center justify-center w-full py-2 select-none">
-      {/* Completely open canvas: zero background silhouette panels, zero cell boxes, zero sightlines */}
+    <div className="relative flex items-center justify-center w-full py-2 select-none bg-[#FFFFFF]">
+      {/* Pure white (#FFFFFF) open puzzle canvas with high-contrast dark ink arrows */}
       <div
-        className="relative w-full max-w-[500px] aspect-square"
+        className="relative w-full max-w-[500px] aspect-square bg-[#FFFFFF]"
         role="group"
         aria-label={`Level ${level.levelNumber} ${level.shape.label} arrow flow puzzle`}
       >
@@ -176,20 +174,20 @@ export const ShapeArrowBoard: React.FC<ShapeArrowBoardProps> = ({
               : 'translate(0, 0)';
 
             const strokeClass = isHinted
-              ? 'stroke-[#4A8B82] dark:stroke-[#6EB5AB]'
+              ? 'stroke-[#2B7A78]'
               : isBumped
-                ? 'stroke-[#C97A63] dark:stroke-[#DF8D75]'
+                ? 'stroke-[#C95B48]'
                 : isBlocker
-                  ? 'stroke-[#C79A4B] dark:stroke-[#DFB362]'
-                  : 'stroke-[#1E2438] dark:stroke-[#E4E7F0]';
+                  ? 'stroke-[#B8860B]'
+                  : 'stroke-[#1E2438]';
 
             const fillClass = isHinted
-              ? 'fill-[#4A8B82] dark:fill-[#6EB5AB]'
+              ? 'fill-[#2B7A78]'
               : isBumped
-                ? 'fill-[#C97A63] dark:fill-[#DF8D75]'
+                ? 'fill-[#C95B48]'
                 : isBlocker
-                  ? 'fill-[#C79A4B] dark:fill-[#DFB362]'
-                  : 'fill-[#1E2438] dark:fill-[#E4E7F0]';
+                  ? 'fill-[#B8860B]'
+                  : 'fill-[#1E2438]';
 
             return (
               <g
@@ -215,7 +213,6 @@ export const ShapeArrowBoard: React.FC<ShapeArrowBoardProps> = ({
                     : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
                 }}
               >
-                {/* Soft hover/hint glow along the arrow path itself */}
                 <path
                   d={g.extPathD}
                   fill="none"
@@ -226,17 +223,16 @@ export const ShapeArrowBoard: React.FC<ShapeArrowBoardProps> = ({
                   strokeDashoffset={isSliding ? -g.slideDist : 0}
                   className={
                     isHinted
-                      ? 'stroke-[#4A8B82]/25 dark:stroke-[#6EB5AB]/25'
+                      ? 'stroke-[#2B7A78]/25'
                       : isBumped
-                        ? 'stroke-[#C97A63]/25'
-                        : 'stroke-transparent group-hover:stroke-[#1E2438]/10 dark:group-hover:stroke-[#E4E7F0]/12 group-focus-visible:stroke-[#5E6AD2]/35'
+                        ? 'stroke-[#C95B48]/25'
+                        : 'stroke-transparent group-hover:stroke-[#1E2438]/10 group-focus-visible:stroke-[#4F46E5]/35'
                   }
                   style={{
                     transition: 'stroke-dashoffset 260ms cubic-bezier(0.22, 1, 0.36, 1), stroke 150ms ease',
                   }}
                 />
 
-                {/* Primary sleek directional arrow stem */}
                 <path
                   d={g.extPathD}
                   fill="none"
@@ -252,7 +248,6 @@ export const ShapeArrowBoard: React.FC<ShapeArrowBoardProps> = ({
                   }}
                 />
 
-                {/* Crisp arrowhead polygon gliding smoothly with the dash tip */}
                 <polygon
                   points={g.headPoints}
                   className={`${fillClass} transition-colors duration-150`}
@@ -265,7 +260,6 @@ export const ShapeArrowBoard: React.FC<ShapeArrowBoardProps> = ({
                   }}
                 />
 
-                {/* Generous invisible tap target covering the entire arrow body */}
                 <path
                   d={g.extPathD}
                   fill="none"

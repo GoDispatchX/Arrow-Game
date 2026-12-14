@@ -5,23 +5,19 @@ import {
   Award,
   Heart,
   Lightbulb,
-  Moon,
   RotateCcw,
   Sparkles,
-  Sun,
   TrendingUp,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { auth } from './lib/firebase';
 import {
-  ensureGuestAuth,
-  fetchLeaderboardRows,
-  generateGuestNickname,
+  buildLocalLeaderboardRows,
+  clampNickname,
+  detectAuthProvider,
   loadLocalProgress,
   saveLocalProgress,
-  syncProgressToCloud,
-  type LeaderboardRow,
   type LocalLevelRecord,
   type PlayerProgressState,
 } from './lib/gameRepository';
@@ -45,29 +41,19 @@ import { LeaderboardPanel } from './components/LeaderboardPanel';
 import { AuthModal } from './components/AuthModal';
 import { MonetizationPanel } from './components/MonetizationPanel';
 import { AdPreviewModal, type ActiveAdRequest } from './components/AdPreviewModal';
+import { AdBannerSlot } from './components/AdBannerSlot';
 import { AndroidSourceExplorer } from './components/AndroidSourceExplorer';
 
 type NavTab = 'play' | 'levels' | 'leaderboard' | 'monetization' | 'android';
 
-const THEME_STORAGE_KEY = 'velodrift_theme_v2';
-
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('play');
-  const [isDark, setIsDark] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return localStorage.getItem(THEME_STORAGE_KEY) === 'dark';
+
+  const [progress, setProgress] = useState<PlayerProgressState>(() => {
+    const initial = loadLocalProgress();
+    soundFx.setMuted(initial.soundMuted);
+    return initial;
   });
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDark);
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, isDark ? 'dark' : 'light');
-    } catch {
-      // Ignore storage failures
-    }
-  }, [isDark]);
-
-  const [progress, setProgress] = useState<PlayerProgressState>(() => loadLocalProgress());
   const [currentLevelNum, setCurrentLevelNum] = useState<number>(() =>
     Math.max(1, loadLocalProgress().highestLevel)
   );
@@ -90,15 +76,11 @@ export default function App() {
   } | null>(null);
 
   const [user, setUser] = useState<User | null>(null);
-  const [anonymousDisabled, setAnonymousDisabled] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
-  const [leaderboardRows, setLeaderboardRows] = useState<LeaderboardRow[]>([]);
-  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [muted, setMuted] = useState(false);
   const [activeAd, setActiveAd] = useState<ActiveAdRequest | null>(null);
 
   const timersRef = useRef<number[]>([]);
@@ -133,79 +115,53 @@ export default function App() {
     };
   }, []);
 
-  const refreshLeaderboard = useCallback(async () => {
-    if (!auth.currentUser) return;
-    setLeaderboardLoading(true);
-    try {
-      const rows = await fetchLeaderboardRows();
-      setLeaderboardRows(rows);
-    } finally {
-      setLeaderboardLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    let mounted = true;
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      if (!mounted) return;
-      if (!fbUser) {
-        const res = await ensureGuestAuth();
-        if (!mounted) return;
-        if (res.anonymousDisabled) {
-          setAnonymousDisabled(true);
-        }
-        setUser(res.user);
-        return;
-      }
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
       setUser(fbUser);
       setProgress((prev) => {
+        if (!fbUser || fbUser.isAnonymous) {
+          if (prev.authProvider === 'local') return prev;
+          const reverted: PlayerProgressState = {
+            ...prev,
+            userId: 'local-device',
+            authProvider: 'local',
+            email: undefined,
+          };
+          saveLocalProgress(reverted);
+          return reverted;
+        }
+
+        const provider = detectAuthProvider(fbUser);
         const nextNickname =
-          prev.userId === 'local-guest'
-            ? fbUser.displayName && !fbUser.isAnonymous
-              ? fbUser.displayName.slice(0, 32)
-              : prev.nickname || generateGuestNickname(fbUser.uid)
+          fbUser.displayName && fbUser.displayName.trim().length >= 2 && prev.userId === 'local-device'
+            ? clampNickname(fbUser.displayName)
             : prev.nickname;
-        const base =
-          prev.userId === 'local-guest'
-            ? { ...prev, userId: fbUser.uid, nickname: nextNickname }
-            : prev;
-        saveLocalProgress(base);
-        syncProgressToCloud(base, fbUser).then((synced) => {
-          if (mounted) {
-            setProgress(synced);
-            refreshLeaderboard();
-          }
-        });
-        return base;
+        const updated: PlayerProgressState = {
+          ...prev,
+          userId: fbUser.uid,
+          nickname: nextNickname,
+          authProvider: provider,
+          email: fbUser.email || undefined,
+        };
+        saveLocalProgress(updated);
+        return updated;
       });
     });
 
-    const handleOnline = () => {
-      setIsOnline(true);
-      if (auth.currentUser) {
-        setProgress((curr) => {
-          syncProgressToCloud(curr, auth.currentUser).then((synced) => {
-            if (mounted) {
-              setProgress(synced);
-              refreshLeaderboard();
-            }
-          });
-          return curr;
-        });
-      }
-    };
+    const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
     return () => {
-      mounted = false;
       unsub();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [refreshLeaderboard]);
+  }, []);
+
+  const leaderboardRows = useMemo(() => buildLocalLeaderboardRows(progress), [progress]);
 
   const handleSelectLevel = useCallback((num: number) => {
     setCurrentLevelNum(num);
@@ -269,20 +225,12 @@ export default function App() {
             ...prev.levelRecords,
             [level.levelNumber]: mergedRecord,
           },
-          pendingSync: true,
         };
         saveLocalProgress(updated);
-
-        if (user) {
-          syncProgressToCloud(updated, user, mergedRecord).then((synced) => {
-            setProgress(synced);
-            refreshLeaderboard();
-          });
-        }
         return updated;
       });
     },
-    [level, user, refreshLeaderboard]
+    [level]
   );
 
   const handleTapArrow = useCallback(
@@ -345,6 +293,10 @@ export default function App() {
   const handleUseHint = () => {
     if (clearSummary || remainingArrows.length === 0) return;
     if (progress.hintCredits <= 0) {
+      if (!isOnline) {
+        showToast('Offline mode: AdMob rewarded video unavailable right now.');
+        return;
+      }
       setActiveAd({
         kind: 'rewarded',
         title: 'Out of Hint Credits',
@@ -353,11 +305,11 @@ export default function App() {
           setProgress((prev) => {
             const updated = { ...prev, hintCredits: prev.hintCredits + 3 };
             saveLocalProgress(updated);
-            if (user) syncProgressToCloud(updated, user).then(setProgress);
             return updated;
           });
           showToast('+3 Hint Credits earned.');
         },
+        onUnavailable: () => showToast('Ad failed to load. Gameplay continues normally.'),
       });
       return;
     }
@@ -368,12 +320,15 @@ export default function App() {
     setProgress((prev) => {
       const updated = { ...prev, hintCredits: Math.max(0, prev.hintCredits - 1) };
       saveLocalProgress(updated);
-      if (user) syncProgressToCloud(updated, user).then(setProgress);
       return updated;
     });
   };
 
   const handleAccuracyRevive = () => {
+    if (!isOnline) {
+      showToast('Offline mode: Rewarded ad unavailable. You can keep playing or restart.');
+      return;
+    }
     setActiveAd({
       kind: 'rewarded',
       title: 'Accuracy Revive',
@@ -384,10 +339,15 @@ export default function App() {
         setTotalTaps((t) => Math.max(0, t - wrongTaps));
         showToast('Hearts and 100% accuracy restored.');
       },
+      onUnavailable: () => showToast('Ad failed to load. Continue playing normally.'),
     });
   };
 
   const handleHeartRevive = () => {
+    if (!isOnline) {
+      showToast('Offline mode: Rewarded ad unavailable. Restarting board keeps progress safe.');
+      return;
+    }
     setActiveAd({
       kind: 'rewarded',
       title: 'Out of Hearts — Revive',
@@ -396,6 +356,7 @@ export default function App() {
         setWrongTaps(2);
         showToast('+1 Heart restored. Continue your flow.');
       },
+      onUnavailable: () => showToast('Ad failed to load. Tap Restart Level to continue.'),
     });
   };
 
@@ -403,14 +364,17 @@ export default function App() {
     if (!clearSummary) return;
     const nextNum = clearSummary.nextLevel;
     const shouldShowInterstitial =
-      !progress.adFree && progress.interstitialCounter > 0 && progress.interstitialCounter % 5 === 0;
+      isOnline &&
+      !progress.adFree &&
+      progress.interstitialCounter > 0 &&
+      progress.interstitialCounter % 5 === 0;
 
     if (shouldShowInterstitial) {
       setActiveAd({
         kind: 'interstitial',
         title: 'Stage Set Complete',
         rewardLabel:
-          'AdMob interstitial hook triggered between every 5 cleared levels (skipped when Ad-Free).',
+          'AdMob interstitial hook triggered between every 5 cleared levels (skipped when Ad-Free or offline).',
         onComplete: () => setCurrentLevelNum(nextNum),
       });
     } else {
@@ -419,9 +383,13 @@ export default function App() {
   };
 
   const handleToggleMute = () => {
-    const next = !muted;
-    setMuted(next);
-    soundFx.setMuted(next);
+    setProgress((prev) => {
+      const nextMuted = !prev.soundMuted;
+      soundFx.setMuted(nextMuted);
+      const updated = { ...prev, soundMuted: nextMuted };
+      saveLocalProgress(updated);
+      return updated;
+    });
   };
 
   const liveAccuracyPct =
@@ -448,24 +416,24 @@ export default function App() {
   const outOfHearts = livesRemaining === 0 && !clearSummary;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8F7F3] dark:bg-[#161922] text-[#1E2438] dark:text-[#E4E7F0] transition-colors duration-200">
-      {/* Top Bar Contract: 1-line Brand — 5 clean nav links — 1 primary action */}
-      <header className="sticky top-0 z-30 bg-[#F8F7F3]/95 dark:bg-[#161922]/95 backdrop-blur-md border-b border-[#E5E2D8] dark:border-[#262C3A]">
+    <div className="min-h-screen flex flex-col bg-[#FFFFFF] text-[#1E2438]">
+      {/* Pure White Top Bar */}
+      <header className="sticky top-0 z-30 bg-[#FFFFFF]/95 backdrop-blur-md border-b border-[#E5E7EB]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
           <button
             type="button"
             onClick={() => setActiveTab('play')}
-            className="font-display text-2xl font-semibold tracking-tight text-[#1E2438] dark:text-[#E4E7F0] whitespace-nowrap shrink-0 cursor-pointer"
+            className="font-display text-2xl font-semibold tracking-tight text-[#1E2438] whitespace-nowrap shrink-0 cursor-pointer"
           >
             VeloDrift
           </button>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#646A7D] dark:text-[#939AB0]">
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#565D72]">
             {(
               [
                 ['play', 'Play'],
                 ['levels', 'Levels'],
-                ['leaderboard', 'Leaderboard'],
+                ['leaderboard', 'Ranks'],
                 ['monetization', 'Store'],
                 ['android', 'Android Code'],
               ] as Array<[NavTab, string]>
@@ -476,8 +444,8 @@ export default function App() {
                 onClick={() => setActiveTab(tabId)}
                 className={`py-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors border-b-2 ${
                   activeTab === tabId
-                    ? 'text-[#1E2438] dark:text-[#E4E7F0] border-[#1E2438] dark:border-[#E4E7F0] font-semibold'
-                    : 'border-transparent hover:text-[#1E2438] dark:hover:text-[#E4E7F0]'
+                    ? 'text-[#1E2438] border-[#1E2438] font-semibold'
+                    : 'border-transparent hover:text-[#1E2438]'
                 }`}
               >
                 {label}
@@ -489,7 +457,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setAuthModalOpen(true)}
-              className="px-4 py-2 rounded-lg bg-[#1E2438] dark:bg-[#E4E7F0] hover:opacity-90 text-[#F8F7F3] dark:text-[#161922] text-xs font-semibold transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-[#1E2438] hover:opacity-90 text-[#FFFFFF] text-xs font-semibold transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
             >
               {user && !user.isAnonymous ? progress.nickname : `${progress.nickname} · Sign In`}
             </button>
@@ -497,7 +465,7 @@ export default function App() {
         </div>
 
         {/* Mobile Secondary Navigation */}
-        <div className="md:hidden flex items-center justify-around border-t border-[#E5E2D8] dark:border-[#242937] px-2 py-1.5 bg-[#F8F7F3] dark:bg-[#161922]">
+        <div className="md:hidden flex items-center justify-around border-t border-[#E5E7EB] px-2 py-1.5 bg-[#FFFFFF]">
           {(
             [
               ['play', 'Play'],
@@ -513,8 +481,8 @@ export default function App() {
               onClick={() => setActiveTab(tabId)}
               className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
                 activeTab === tabId
-                  ? 'bg-[#1E2438] dark:bg-[#E4E7F0] text-[#F8F7F3] dark:text-[#161922]'
-                  : 'text-[#646A7D] dark:text-[#939AB0]'
+                  ? 'bg-[#1E2438] text-[#FFFFFF]'
+                  : 'text-[#565D72]'
               }`}
             >
               {label}
@@ -523,9 +491,9 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-9">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-9 bg-[#FFFFFF]">
         {toastMessage && (
-          <div className="mb-6 px-4 py-3 rounded-xl bg-[#1E2438] dark:bg-[#242A38] text-[#F8F7F3] dark:text-[#E4E7F0] text-sm font-medium flex items-center justify-between">
+          <div className="mb-6 px-4 py-3 rounded-xl bg-[#1E2438] text-[#FFFFFF] text-sm font-medium flex items-center justify-between">
             <span>{toastMessage}</span>
             <button
               type="button"
@@ -539,27 +507,26 @@ export default function App() {
 
         {activeTab === 'play' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            {/* Dominant Focal Anchor: Open Eye-Soothing Canvas with Arrow-Formed Shapes */}
-            <section className="lg:col-span-7 xl:col-span-8 flex flex-col space-y-5">
-              {/* Clean Mobile-Inspired HUD Header */}
-              <div className="flex items-center justify-between gap-4 pb-4 border-b border-[#E5E2D8] dark:border-[#262C3A]">
+            {/* Pure White (#FFFFFF) Open Puzzle Canvas */}
+            <section className="lg:col-span-7 xl:col-span-8 flex flex-col space-y-5 bg-[#FFFFFF]">
+              <div className="flex items-center justify-between gap-4 pb-4 border-b border-[#E5E7EB]">
                 <div>
                   <div className="flex flex-wrap items-baseline gap-2.5">
-                    <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[#1E2438] dark:text-[#E4E7F0]">
+                    <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[#1E2438]">
                       Level {level.levelNumber}
                     </h1>
-                    <span className="text-xs sm:text-sm font-medium text-[#646A7D] dark:text-[#939AB0]">
+                    <span className="text-xs sm:text-sm font-medium text-[#565D72]">
                       {currentTierBadge}
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#646A7D] dark:text-[#939AB0] mt-0.5">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#565D72] mt-0.5">
                     <span>Arrow Flow Puzzle</span>
                     <span aria-hidden="true">·</span>
                     <span>{level.shape.label}</span>
                     {level.isBossStage && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="text-[#4A8B82] dark:text-[#6EB5AB] font-medium">
+                        <span className="text-[#2B7A78] font-medium">
                           Milestone Stage
                         </span>
                       </>
@@ -570,28 +537,24 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setIsDark((d) => !d)}
-                    aria-label={isDark ? 'Switch to warm alabaster theme' : 'Switch to twilight slate theme'}
-                    className="min-w-[44px] min-h-[44px] rounded-full bg-white dark:bg-[#1D2230] border border-[#E5E2D8] dark:border-[#2E3545] flex items-center justify-center text-[#565D72] dark:text-[#939AB0] hover:text-[#1E2438] dark:hover:text-[#E4E7F0] cursor-pointer transition-colors"
-                  >
-                    {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                  </button>
-
-                  <button
-                    type="button"
                     onClick={handleToggleMute}
-                    aria-label={muted ? 'Unmute sound effects' : 'Mute sound effects'}
-                    className="min-w-[44px] min-h-[44px] rounded-full bg-white dark:bg-[#1D2230] border border-[#E5E2D8] dark:border-[#2E3545] flex items-center justify-center text-[#565D72] dark:text-[#939AB0] hover:text-[#1E2438] dark:hover:text-[#E4E7F0] cursor-pointer transition-colors"
+                    aria-label={progress.soundMuted ? 'Unmute sound effects' : 'Mute sound effects'}
+                    className="min-w-[44px] min-h-[44px] rounded-full bg-[#FFFFFF] border border-[#E5E7EB] flex items-center justify-center text-[#565D72] hover:text-[#1E2438] cursor-pointer transition-colors"
                   >
-                    {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                    {progress.soundMuted ? (
+                      <VolumeX className="w-4 h-4" />
+                    ) : (
+                      <Volume2 className="w-4 h-4" />
+                    )}
                   </button>
                 </div>
               </div>
 
               {/* Compact Sub-HUD: Arrow Counter — 3 Hearts — Accuracy */}
               <div className="flex items-center justify-between px-1">
-                <div className="text-sm font-mono font-semibold tabular-nums text-[#1E2438] dark:text-[#E4E7F0]">
-                  {remainingArrows.length} <span className="font-sans font-normal text-xs text-[#646A7D] dark:text-[#939AB0]">arrows</span>
+                <div className="text-sm font-mono font-semibold tabular-nums text-[#1E2438]">
+                  {remainingArrows.length}{' '}
+                  <span className="font-sans font-normal text-xs text-[#565D72]">arrows</span>
                 </div>
 
                 <div
@@ -606,21 +569,21 @@ export default function App() {
                         className={`w-5 h-5 transition-all duration-200 ${
                           active
                             ? 'fill-[#D1665A] text-[#D1665A]'
-                            : 'fill-transparent text-[#C8C3B4] dark:text-[#3A4154]'
+                            : 'fill-transparent text-[#D1D5DB]'
                         }`}
                       />
                     );
                   })}
                 </div>
 
-                <div className="text-sm font-mono font-semibold tabular-nums text-[#1E2438] dark:text-[#E4E7F0]">
-                  {liveAccuracyPct}% <span className="font-sans font-normal text-xs text-[#646A7D] dark:text-[#939AB0]">acc</span>
+                <div className="text-sm font-mono font-semibold tabular-nums text-[#1E2438]">
+                  {liveAccuracyPct}%{' '}
+                  <span className="font-sans font-normal text-xs text-[#565D72]">acc</span>
                 </div>
               </div>
 
-              {/* Open Puzzle Canvas (no enclosing card, no background shape, no boxes) */}
               {!clearSummary ? (
-                <div className="relative">
+                <div className="relative bg-[#FFFFFF]">
                   <ShapeArrowBoard
                     level={level}
                     remainingArrows={remainingArrows}
@@ -633,26 +596,28 @@ export default function App() {
                   />
 
                   {outOfHearts && (
-                    <div className="absolute inset-0 flex items-center justify-center p-4 bg-[#F8F7F3]/85 dark:bg-[#161922]/85 backdrop-blur-xs rounded-2xl">
-                      <div className="w-full max-w-sm bg-white dark:bg-[#1D2230] border border-[#E5E2D8] dark:border-[#2E3545] rounded-2xl p-6 text-center space-y-4 shadow-sm">
-                        <div className="font-display text-2xl font-semibold text-[#1E2438] dark:text-[#E4E7F0]">
+                    <div className="absolute inset-0 flex items-center justify-center p-4 bg-[#FFFFFF]/90 backdrop-blur-xs rounded-2xl">
+                      <div className="w-full max-w-sm bg-[#FFFFFF] border border-[#E5E7EB] rounded-2xl p-6 text-center space-y-4 shadow-sm">
+                        <div className="font-display text-2xl font-semibold text-[#1E2438]">
                           Out of Hearts
                         </div>
-                        <p className="text-xs text-[#646A7D] dark:text-[#939AB0] leading-relaxed">
+                        <p className="text-xs text-[#565D72] leading-relaxed">
                           Three blocked taps paused this run. Restore a heart via rewarded ad or restart cleanly.
                         </p>
                         <div className="flex flex-col gap-2.5 pt-1">
-                          <button
-                            type="button"
-                            onClick={handleHeartRevive}
-                            className="w-full py-2.5 px-4 rounded-xl bg-[#1E2438] dark:bg-[#E4E7F0] text-[#F8F7F3] dark:text-[#161922] text-xs font-semibold hover:opacity-90 cursor-pointer whitespace-nowrap"
-                          >
-                            Revive +1 Heart (Ad)
-                          </button>
+                          {isOnline && (
+                            <button
+                              type="button"
+                              onClick={handleHeartRevive}
+                              className="w-full py-2.5 px-4 rounded-xl bg-[#1E2438] text-[#FFFFFF] text-xs font-semibold hover:opacity-90 cursor-pointer whitespace-nowrap"
+                            >
+                              Revive +1 Heart (Ad)
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => resetBoardForLevel(level)}
-                            className="w-full py-2.5 px-4 rounded-xl border border-[#E5E2D8] dark:border-[#2E3545] text-xs font-semibold text-[#1E2438] dark:text-[#E4E7F0] hover:bg-[#F3F1EA] dark:hover:bg-[#252B3B] cursor-pointer whitespace-nowrap"
+                            className="w-full py-2.5 px-4 rounded-xl border border-[#E5E7EB] text-xs font-semibold text-[#1E2438] hover:bg-[#F8FAFC] cursor-pointer whitespace-nowrap"
                           >
                             Restart Level
                           </button>
@@ -662,8 +627,8 @@ export default function App() {
                   )}
                 </div>
               ) : (
-                <div className="py-12 px-4 sm:px-8 text-center space-y-6 rounded-2xl bg-white dark:bg-[#1D2230] border border-[#E5E2D8] dark:border-[#2A303E]">
-                  <div className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center bg-[#4A8B82]/12 text-[#4A8B82] dark:text-[#6EB5AB]">
+                <div className="py-12 px-4 sm:px-8 text-center space-y-6 rounded-2xl bg-[#FFFFFF] border border-[#E5E7EB]">
+                  <div className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center bg-[#2B7A78]/10 text-[#2B7A78]">
                     {clearSummary.flawless ? (
                       <Sparkles className="w-7 h-7" />
                     ) : (
@@ -672,34 +637,34 @@ export default function App() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <h2 className="font-display text-3xl font-semibold text-[#1E2438] dark:text-[#E4E7F0]">
+                    <h2 className="font-display text-3xl font-semibold text-[#1E2438]">
                       {clearSummary.flawless
                         ? 'Flawless 100% Flow'
                         : `Level ${level.levelNumber} Complete`}
                     </h2>
-                    <p className="text-sm text-[#646A7D] dark:text-[#939AB0] max-w-md mx-auto">
+                    <p className="text-sm text-[#565D72] max-w-md mx-auto">
                       {clearSummary.flawless
                         ? 'Zero wrong taps earned a Flawless badge, +50% bonus points, and Fast-Track +2 advancement.'
                         : `Cleared at ${clearSummary.accuracyPct}% accuracy. Clear with zero blocked taps to unlock Fast-Track +2.`}
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-4 max-w-md mx-auto pt-4 border-t border-[#E5E2D8] dark:border-[#2A303E]">
+                  <div className="grid grid-cols-3 gap-4 max-w-md mx-auto pt-4 border-t border-[#E5E7EB]">
                     <div>
-                      <div className="text-xs text-[#646A7D] dark:text-[#939AB0]">Points</div>
-                      <div className="text-lg font-mono font-bold tabular-nums text-[#1E2438] dark:text-[#E4E7F0]">
+                      <div className="text-xs text-[#565D72]">Points</div>
+                      <div className="text-lg font-mono font-bold tabular-nums text-[#1E2438]">
                         +{clearSummary.earnedPoints}
                       </div>
                     </div>
                     <div>
-                      <div className="text-xs text-[#646A7D] dark:text-[#939AB0]">Accuracy</div>
-                      <div className="text-lg font-mono font-bold tabular-nums text-[#1E2438] dark:text-[#E4E7F0]">
+                      <div className="text-xs text-[#565D72]">Accuracy</div>
+                      <div className="text-lg font-mono font-bold tabular-nums text-[#1E2438]">
                         {clearSummary.accuracyPct}%
                       </div>
                     </div>
                     <div>
-                      <div className="text-xs text-[#646A7D] dark:text-[#939AB0]">Next Stage</div>
-                      <div className="text-lg font-mono font-bold tabular-nums text-[#1E2438] dark:text-[#E4E7F0]">
+                      <div className="text-xs text-[#565D72]">Next Stage</div>
+                      <div className="text-lg font-mono font-bold tabular-nums text-[#1E2438]">
                         Lv {clearSummary.nextLevel}
                       </div>
                     </div>
@@ -709,14 +674,14 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => resetBoardForLevel(level)}
-                      className="w-full sm:w-auto px-5 py-3 rounded-xl border border-[#E5E2D8] dark:border-[#2E3545] bg-[#F8F7F3] dark:bg-[#161922] text-sm font-semibold text-[#1E2438] dark:text-[#E4E7F0] hover:bg-[#EFECE3] dark:hover:bg-[#252B3B] cursor-pointer whitespace-nowrap"
+                      className="w-full sm:w-auto px-5 py-3 rounded-xl border border-[#E5E7EB] bg-[#FFFFFF] text-sm font-semibold text-[#1E2438] hover:bg-[#F8FAFC] cursor-pointer whitespace-nowrap"
                     >
                       Replay Level
                     </button>
                     <button
                       type="button"
                       onClick={handleAdvanceAfterClear}
-                      className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#1E2438] dark:bg-[#E4E7F0] hover:opacity-90 text-[#F8F7F3] dark:text-[#161922] text-sm font-semibold transition-opacity cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
+                      className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#1E2438] hover:opacity-90 text-[#FFFFFF] text-sm font-semibold transition-opacity cursor-pointer flex items-center justify-center gap-2 whitespace-nowrap"
                     >
                       Continue to Level {clearSummary.nextLevel}
                       <ArrowRight className="w-4 h-4" />
@@ -738,19 +703,19 @@ export default function App() {
                     }
                     className="group flex flex-col items-center gap-1.5 cursor-pointer"
                   >
-                    <span className="relative w-14 h-14 rounded-full bg-white dark:bg-[#1D2230] border border-[#E5E2D8] dark:border-[#2E3545] shadow-sm flex items-center justify-center group-hover:scale-105 group-active:scale-95 transition-transform duration-150">
-                      <Lightbulb className="w-5 h-5 text-[#C79A4B] dark:text-[#DFB362]" />
+                    <span className="relative w-14 h-14 rounded-full bg-[#FFFFFF] border border-[#E5E7EB] shadow-sm flex items-center justify-center group-hover:scale-105 group-active:scale-95 transition-transform duration-150">
+                      <Lightbulb className="w-5 h-5 text-[#B8860B]" />
                       <span
                         className={`absolute -top-1 -right-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none tabular-nums ${
                           progress.hintCredits <= 0
-                            ? 'bg-[#5E6AD2] text-white'
-                            : 'bg-[#1E2438] dark:bg-[#E4E7F0] text-[#F8F7F3] dark:text-[#161922] font-mono'
+                            ? 'bg-[#4F46E5] text-[#FFFFFF]'
+                            : 'bg-[#1E2438] text-[#FFFFFF] font-mono'
                         }`}
                       >
                         {progress.hintCredits <= 0 ? 'Ad' : progress.hintCredits}
                       </span>
                     </span>
-                    <span className="text-xs font-medium text-[#646A7D] dark:text-[#939AB0]">
+                    <span className="text-xs font-medium text-[#565D72]">
                       Hint
                     </span>
                   </button>
@@ -761,10 +726,10 @@ export default function App() {
                     aria-label="Restart current level"
                     className="group flex flex-col items-center gap-1.5 cursor-pointer"
                   >
-                    <span className="w-14 h-14 rounded-full bg-white dark:bg-[#1D2230] border border-[#E5E2D8] dark:border-[#2E3545] shadow-sm flex items-center justify-center text-[#1E2438] dark:text-[#E4E7F0] group-hover:scale-105 group-active:scale-95 transition-transform duration-150">
+                    <span className="w-14 h-14 rounded-full bg-[#FFFFFF] border border-[#E5E7EB] shadow-sm flex items-center justify-center text-[#1E2438] group-hover:scale-105 group-active:scale-95 transition-transform duration-150">
                       <RotateCcw className="w-5 h-5" />
                     </span>
-                    <span className="text-xs font-medium text-[#646A7D] dark:text-[#939AB0]">
+                    <span className="text-xs font-medium text-[#565D72]">
                       Restart
                     </span>
                   </button>
@@ -776,89 +741,88 @@ export default function App() {
                       aria-label="Restore 100% accuracy and hearts via rewarded ad"
                       className="group flex flex-col items-center gap-1.5 cursor-pointer"
                     >
-                      <span className="relative w-14 h-14 rounded-full bg-white dark:bg-[#1D2230] border border-[#E5E2D8] dark:border-[#2E3545] shadow-sm flex items-center justify-center group-hover:scale-105 group-active:scale-95 transition-transform duration-150">
-                        <Sparkles className="w-5 h-5 text-[#4A8B82] dark:text-[#6EB5AB]" />
-                        <span className="absolute -top-1 -right-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none bg-[#5E6AD2] text-white">
+                      <span className="relative w-14 h-14 rounded-full bg-[#FFFFFF] border border-[#E5E7EB] shadow-sm flex items-center justify-center group-hover:scale-105 group-active:scale-95 transition-transform duration-150">
+                        <Sparkles className="w-5 h-5 text-[#2B7A78]" />
+                        <span className="absolute -top-1 -right-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none bg-[#4F46E5] text-[#FFFFFF]">
                           Ad
                         </span>
                       </span>
-                      <span className="text-xs font-medium text-[#646A7D] dark:text-[#939AB0]">
+                      <span className="text-xs font-medium text-[#565D72]">
                         100% Fix
                       </span>
                     </button>
                   )}
                 </div>
               )}
+
+              {/* Google AdMob Banner Slot (hidden when Ad-Free or offline) */}
+              <AdBannerSlot adFree={progress.adFree} isOnline={isOnline} />
             </section>
 
             {/* Right Companion Column */}
             <aside className="lg:col-span-5 xl:col-span-4 space-y-6">
-              <div className="bg-white dark:bg-[#1B1F2A] border border-[#E5E2D8] dark:border-[#2A303E] rounded-2xl p-6 space-y-5">
+              <div className="bg-[#FFFFFF] border border-[#E5E7EB] rounded-2xl p-6 space-y-5">
                 <div className="flex items-center justify-between">
                   <div>
-                    <div className="text-xs text-[#646A7D] dark:text-[#939AB0]">Traveler</div>
-                    <div className="font-display text-2xl font-semibold text-[#1E2438] dark:text-[#E4E7F0]">
+                    <div className="text-xs text-[#565D72]">Traveler</div>
+                    <div className="font-display text-2xl font-semibold text-[#1E2438]">
                       {progress.nickname}
                     </div>
                   </div>
-                  <span className="text-xs text-[#646A7D] dark:text-[#939AB0]">
-                    {isOnline
-                      ? progress.pendingSync
-                        ? 'Syncing...'
-                        : 'Cloud Synced'
-                      : 'Offline Cache'}
+                  <span className="text-xs text-[#565D72]">
+                    {isOnline ? 'Local Saved' : 'Offline Ready'}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4 pt-4 border-t border-[#E5E2D8] dark:border-[#2A303E]">
+                <div className="grid grid-cols-2 gap-4 pt-4 border-t border-[#E5E7EB]">
                   <div>
-                    <div className="text-xs text-[#646A7D] dark:text-[#939AB0]">Total Score</div>
-                    <div className="text-2xl font-mono font-bold tabular-nums text-[#1E2438] dark:text-[#E4E7F0]">
+                    <div className="text-xs text-[#565D72]">Total Score</div>
+                    <div className="text-2xl font-mono font-bold tabular-nums text-[#1E2438]">
                       {progress.totalScore.toLocaleString()}
                     </div>
                   </div>
                   <div>
-                    <div className="text-xs text-[#646A7D] dark:text-[#939AB0]">Highest Level</div>
-                    <div className="text-2xl font-mono font-bold tabular-nums text-[#1E2438] dark:text-[#E4E7F0]">
+                    <div className="text-xs text-[#565D72]">Highest Level</div>
+                    <div className="text-2xl font-mono font-bold tabular-nums text-[#1E2438]">
                       {progress.highestLevel}
                     </div>
                   </div>
                   <div>
-                    <div className="text-xs text-[#646A7D] dark:text-[#939AB0]">Flawless Clears</div>
-                    <div className="text-xl font-mono font-bold tabular-nums text-[#1E2438] dark:text-[#E4E7F0]">
+                    <div className="text-xs text-[#565D72]">Flawless Clears</div>
+                    <div className="text-xl font-mono font-bold tabular-nums text-[#1E2438]">
                       {progress.flawlessCount}
                     </div>
                   </div>
                   <div>
-                    <div className="text-xs text-[#646A7D] dark:text-[#939AB0]">
+                    <div className="text-xs text-[#565D72]">
                       Lifetime Accuracy
                     </div>
-                    <div className="text-xl font-mono font-bold tabular-nums text-[#1E2438] dark:text-[#E4E7F0]">
+                    <div className="text-xl font-mono font-bold tabular-nums text-[#1E2438]">
                       {lifetimeAccuracyPct}%
                     </div>
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-[#E5E2D8] dark:border-[#2A303E] space-y-2.5">
+                <div className="pt-4 border-t border-[#E5E7EB] space-y-2.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-[#1E2438] dark:text-[#E4E7F0]">
+                    <span className="font-semibold text-[#1E2438]">
                       Tier: {progressTierLabel}
                     </span>
-                    <span className="font-mono tabular-nums text-[#646A7D] dark:text-[#939AB0]">
+                    <span className="font-mono tabular-nums text-[#565D72]">
                       {progress.highestLevel <= 1000
                         ? `${progress.highestLevel} / 1,000`
                         : `Ascension ${toRomanNumeral(progress.ascensionRank)}`}
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-[#EFECE3] dark:bg-[#252B39] overflow-hidden">
+                  <div className="h-1.5 rounded-full bg-[#F3F4F6] overflow-hidden">
                     <div
-                      className="h-full bg-[#1E2438] dark:bg-[#E4E7F0] transition-all duration-300"
+                      className="h-full bg-[#1E2438] transition-all duration-300"
                       style={{
                         width: `${Math.min(100, Math.round((progress.highestLevel / 1000) * 100))}%`,
                       }}
                     />
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-[#646A7D] dark:text-[#939AB0]">
+                  <div className="flex items-center justify-between text-[11px] text-[#565D72]">
                     <span>Easy</span>
                     <span>Hard</span>
                     <span>Master Class</span>
@@ -867,42 +831,42 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="bg-white dark:bg-[#1B1F2A] border border-[#E5E2D8] dark:border-[#2A303E] rounded-2xl p-6 space-y-3">
+              <div className="bg-[#FFFFFF] border border-[#E5E7EB] rounded-2xl p-6 space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[#1E2438] dark:text-[#E4E7F0]">
-                    <TrendingUp className="w-4 h-4 text-[#4A8B82] dark:text-[#6EB5AB]" />
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#1E2438]">
+                    <TrendingUp className="w-4 h-4 text-[#2B7A78]" />
                     <span>Next Rival</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setActiveTab('leaderboard')}
-                    className="text-xs font-semibold text-[#1E2438] dark:text-[#E4E7F0] underline-offset-4 hover:underline cursor-pointer"
+                    className="text-xs font-semibold text-[#1E2438] underline-offset-4 hover:underline cursor-pointer"
                   >
-                    Leaderboard
+                    Ranks
                   </button>
                 </div>
 
                 {nextRival ? (
                   <div>
-                    <div className="font-display text-xl font-semibold text-[#1E2438] dark:text-[#E4E7F0]">
+                    <div className="font-display text-xl font-semibold text-[#1E2438]">
                       {nextRival.nickname}
                     </div>
-                    <p className="text-xs text-[#646A7D] dark:text-[#939AB0] mt-0.5 font-mono tabular-nums">
+                    <p className="text-xs text-[#565D72] mt-0.5 font-mono tabular-nums">
                       {(nextRival.score - progress.totalScore + 1).toLocaleString()} pts ahead · Lv{' '}
                       {nextRival.highestLevel}
                     </p>
                   </div>
                 ) : (
-                  <p className="text-xs text-[#646A7D] dark:text-[#939AB0]">
+                  <p className="text-xs text-[#565D72]">
                     {myGlobalIdx === 0 && sortedGlobal.length > 0
-                      ? 'You currently lead the Global Leaderboard.'
-                      : 'Complete stages to climb the offline-first leaderboard.'}
+                      ? 'You currently lead the local milestone rankings.'
+                      : 'Complete stages to climb the local milestone rankings.'}
                   </p>
                 )}
               </div>
 
-              <div className="bg-white dark:bg-[#1B1F2A] border border-[#E5E2D8] dark:border-[#2A303E] rounded-2xl p-6 space-y-3">
-                <div className="text-xs font-semibold text-[#1E2438] dark:text-[#E4E7F0]">
+              <div className="bg-[#FFFFFF] border border-[#E5E7EB] rounded-2xl p-6 space-y-3">
+                <div className="text-xs font-semibold text-[#1E2438]">
                   Tier Preview Jumps
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -923,8 +887,8 @@ export default function App() {
                       }}
                       className={`px-3 py-2 rounded-xl border text-xs font-medium text-left transition-colors cursor-pointer ${
                         currentLevelNum === item.lvl
-                          ? 'border-[#1E2438] dark:border-[#E4E7F0] bg-[#1E2438] dark:bg-[#E4E7F0] text-[#F8F7F3] dark:text-[#161922] font-semibold'
-                          : 'border-[#E5E2D8] dark:border-[#2A303E] text-[#646A7D] dark:text-[#939AB0] hover:bg-[#F3F1EA] dark:hover:bg-[#242937]'
+                          ? 'border-[#1E2438] bg-[#1E2438] text-[#FFFFFF] font-semibold'
+                          : 'border-[#E5E7EB] bg-[#FFFFFF] text-[#565D72] hover:bg-[#F8FAFC]'
                       }`}
                     >
                       {item.label}
@@ -950,17 +914,20 @@ export default function App() {
         {activeTab === 'leaderboard' && (
           <LeaderboardPanel
             rows={leaderboardRows}
-            loading={leaderboardLoading}
-            isOnline={isOnline}
             progress={progress}
-            onRefresh={refreshLeaderboard}
+            onRefresh={() => showToast('Local rankings refreshed.')}
           />
         )}
 
         {activeTab === 'monetization' && (
           <MonetizationPanel
             progress={progress}
-            onTriggerRewardHints={() =>
+            isOnline={isOnline}
+            onTriggerRewardHints={() => {
+              if (!isOnline) {
+                showToast('Offline mode: AdMob rewarded video unavailable right now.');
+                return;
+              }
               setActiveAd({
                 kind: 'rewarded',
                 title: 'Rewarded Hint Bundle',
@@ -969,18 +936,19 @@ export default function App() {
                   setProgress((prev) => {
                     const updated = { ...prev, hintCredits: prev.hintCredits + 3 };
                     saveLocalProgress(updated);
-                    if (user) syncProgressToCloud(updated, user).then(setProgress);
                     return updated;
                   });
                   showToast('+3 Hint Credits added.');
                 },
-              })
-            }
+                onUnavailable: () => showToast('Ad failed to load. Try again when online.'),
+              });
+            }}
             onTriggerInterstitialPreview={() =>
               setActiveAd({
                 kind: 'interstitial',
                 title: 'Interstitial Break Preview',
-                rewardLabel: 'Shown automatically every 5 cleared levels when Ad-Free is disabled.',
+                rewardLabel:
+                  'Shown automatically every 5 cleared levels when Ad-Free is disabled and online.',
                 onComplete: () => showToast('Interstitial hook completed.'),
               })
             }
@@ -993,7 +961,6 @@ export default function App() {
                   hintCredits: nextAdFree ? prev.hintCredits + 25 : prev.hintCredits,
                 };
                 saveLocalProgress(updated);
-                if (user) syncProgressToCloud(updated, user).then(setProgress);
                 showToast(
                   nextAdFree ? 'Ad-Free unlocked (+25 Hints).' : 'Switched back to free tier.'
                 );
@@ -1004,7 +971,6 @@ export default function App() {
               setProgress((prev) => {
                 const updated = { ...prev, hintCredits: prev.hintCredits + 10 };
                 saveLocalProgress(updated);
-                if (user) syncProgressToCloud(updated, user).then(setProgress);
                 showToast('+10 Hint Credits added.');
                 return updated;
               });
@@ -1018,30 +984,26 @@ export default function App() {
       <AuthModal
         open={authModalOpen}
         user={user}
-        anonymousDisabled={anonymousDisabled}
         progress={progress}
         onClose={() => setAuthModalOpen(false)}
         onNicknameChange={(nickname) => {
           setProgress((prev) => {
             const updated = { ...prev, nickname };
             saveLocalProgress(updated);
-            if (user) {
-              syncProgressToCloud(updated, user).then((synced) => {
-                setProgress(synced);
-                refreshLeaderboard();
-              });
-            }
             return updated;
           });
           showToast(`Nickname updated to ${nickname}.`);
         }}
         onAuthComplete={(note) => {
           if (note) showToast(note);
-          refreshLeaderboard();
         }}
       />
 
-      <AdPreviewModal request={activeAd} onDismiss={() => setActiveAd(null)} />
+      <AdPreviewModal
+        request={activeAd}
+        isOnline={isOnline}
+        onDismiss={() => setActiveAd(null)}
+      />
     </div>
   );
 }
